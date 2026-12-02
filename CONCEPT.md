@@ -878,7 +878,8 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   succeeds (classic health against a console that rejects the login) stops
   holding the sweep back after a timeout, so the classes that did report are
   still tidied.
-- **HA birth message:** the daemon subscribes to `homeassistant/status` and
+- **HA birth message:** the daemon subscribes to `HASS_BIRTH_TOPIC`
+  (default `homeassistant/status`, whatever `HASS_BASE_TOPIC` is) and
   republishes the whole discovery `HASS_BIRTH_GRACETIME` seconds after HA
   announces `online`.
 

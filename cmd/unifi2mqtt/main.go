@@ -314,18 +314,17 @@ func bridge(
 	// Must happen before Start: the lifecycle calls OnConnect from
 	// inside its first connect, and that hook publishes.
 	c.SetPublisher(breaker)
-	// The bridge availability marker goes around the breaker, and the
-	// asymmetry is the point: mqtt.Breaker no longer counts
-	// ErrNotConnected (go-mqtt v1.9.0), but it still counts
-	// ErrConnectionLost and ErrAckTimeout, so the publishes a connection
-	// drop cuts off can still leave the circuit open — and the first
-	// thing a reconnected daemon does is announce its
-	// `connected` level. Behind the breaker that announcement fails fast
-	// with ErrCircuitOpen, nothing retries it, and the fleet sits
-	// unavailable under `availability_mode: "all"` behind the 0 the will
-	// just wrote. At shutdown it is worse: a graceful DISCONNECT
-	// suppresses the will, so a marker the breaker refused leaves a
-	// retained 2 standing forever.
+	// The bridge availability marker goes around the breaker. On a
+	// reconnect the lifecycle's first OnConnect callback resets the
+	// breaker (newMQTTLifecycle), so the `connected` announcement that
+	// follows no longer meets a circuit the drop opened. The direct path
+	// stays for what the reset does not cover: a marker publish racing the
+	// reconnect while publishes cut off by the drop (ErrConnectionLost,
+	// ErrAckTimeout, which the breaker still counts) are reopening the
+	// circuit, and the shutdown path, where a graceful DISCONNECT
+	// suppresses the will, so a marker the breaker refused would leave a
+	// retained 2 standing forever. Under `availability_mode: "all"` one
+	// lost marker greys out the whole fleet, and nothing retries it.
 	c.SetDirectPublisher(mqttClient)
 	// Subscriptions go to the client directly rather than through the
 	// breaker: they are startup-path calls with their own SUBACK-bounded

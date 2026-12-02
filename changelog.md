@@ -25,7 +25,9 @@
   `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
   default also under another discovery prefix; with a non-default
   `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
-  never heard that birth. The add-on's default prefix is unaffected.
+  never heard that birth. The add-on's default prefix is unaffected. If
+  you had moved Home Assistant's birth topic to `<HASS_BASE_TOPIC>/status`
+  to match, set `HASS_BIRTH_TOPIC` to that topic.
 - New option `HASS_BIRTH_TOPIC` (add-on: `hass_birth_topic`): the topic
   Home Assistant announces itself on. Unset means Home Assistant's
   default, `homeassistant/status`; set it only if you changed the birth
