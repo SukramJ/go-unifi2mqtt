@@ -18,6 +18,7 @@ import (
 
 	hacatalog "sukramj.dev/go-ha-catalog"
 	"sukramj.dev/go-hamqtt/discovery"
+	hapub "sukramj.dev/go-hamqtt/publisher"
 	mqtt "sukramj.dev/go-mqtt"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
@@ -602,6 +603,38 @@ func TestHamqttBundlesValidate(t *testing.T) {
 	}
 	t.Logf("%d bundles, %d components, %d device_tracker components, all accepted",
 		bundles, components, trackers)
+}
+
+// TestHamqttFleetHasNoDeviceCollisions holds the fleet to Home
+// Assistant's device identity as go-hamqtt v0.42.0 states it (go-hamqtt
+// decision 75, api-162): two device blocks are one device when they
+// share an identifier or a MAC connection (compared normalised), and a
+// device needs a non-empty primary identifier ([hamodel.Identity.Valid]).
+// A client whose MAC equalled an infrastructure device's, or two devices
+// behind one placeholder MAC, would be merged by Home Assistant's device
+// registry in the per-entity form this bridge publishes, and refused
+// with publisher.ErrDeviceCollision in the bundle form. The bundles are
+// driven through a real [hapub.Runtime.PublishBundle] so the rule is the
+// library's own, not a second spelling of it.
+func TestHamqttFleetHasNoDeviceCollisions(t *testing.T) {
+	t.Parallel()
+
+	for _, sc := range surfaceScenarios() {
+		rendered, err := scenarioDiscovery(t, sc).
+			HamqttBundles(buildHamqttInputs(t, sc), hamqttOrigin())
+		if err != nil {
+			t.Fatalf("%s: HamqttBundles: %v", sc.name, err)
+		}
+		rt := hapub.New(nopTransport{}, hapub.Config{Logger: slog.New(slog.DiscardHandler)})
+		for _, b := range rendered {
+			if len(b.Device.Identifiers) == 0 || b.Device.Identifiers[0] == "" {
+				t.Errorf("%s: bundle %s has no primary identifier", sc.name, b.NodeID)
+			}
+			if _, err := rt.PublishBundle(t.Context(), b); err != nil {
+				t.Errorf("%s: bundle %s: %v", sc.name, b.NodeID, err)
+			}
+		}
+	}
 }
 
 // go-hamqtt v0.34.0's discovery.CheckBundleAvailability was weighed

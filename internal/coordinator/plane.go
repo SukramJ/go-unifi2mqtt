@@ -40,14 +40,12 @@ import (
 // 0-2 range precisely so that "unset" and "deliberately at most once"
 // cannot be written the same way.
 //
-// The fourth field measurement F9 names, [hapub.AvailabilityConfig.QoS],
-// has **no construction site on this bridge** and that is recorded
-// rather than left as an omission: this daemon builds no
-// [hapub.AvailabilityPublisher]. Its bridge level is the one retained
+// The fourth field measurement F9 named, `AvailabilityConfig.QoS`, never
+// had a construction site on this bridge, and go-hamqtt v0.42.0 removed
+// `AvailabilityPublisher` with its config (go-hamqtt decision 71): this
+// daemon never built one. Its bridge level is the one retained
 // `<name>/connected` [hapub.Runtime] owns, and its device level is the
-// object's `online` status item — which the state plane writes, and which
-// go-hamqtt refuses to let an AvailabilityPublisher write under a
-// SmartHomeLayout ([hapub.ErrStatusItemAvailability]).
+// object's `online` status item, which the state plane writes.
 //
 // [hapub.QoSFromWire] (go-hamqtt v0.34.0) has nothing to convert here.
 // It exists because `QoS(cfg.MQTT.QoS)` reads correctly and is wrong
@@ -183,10 +181,12 @@ type planePublisher struct{ c *Coordinator }
 // breaker and everything else through it.
 //
 // The asymmetry is deliberate and it closes a self-locking circle.
-// [mqtt.Breaker] counts [mqtt.ErrNotConnected] as a failure, so a
-// connection drop is exactly what opens the circuit — and the first
-// thing a reconnected daemon does is announce its `connected` level.
-// Behind the breaker that announcement fails fast with ErrCircuitOpen,
+// [mqtt.Breaker] no longer counts [mqtt.ErrNotConnected] (go-mqtt
+// v1.9.0), but it still counts [mqtt.ErrConnectionLost] and
+// [mqtt.ErrAckTimeout] (the publishes a connection drop cuts off, and a
+// degraded broker before it), so a drop can still leave the circuit
+// open — and the first thing a reconnected daemon does is announce its
+// `connected` level. Behind the breaker that announcement fails fast with ErrCircuitOpen,
 // nothing retries it, and the retained marker stays at the 0 the
 // broker's Last Will just wrote: every entity of the fleet sits
 // unavailable under `availability_mode: "all"` until the next

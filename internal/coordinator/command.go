@@ -135,9 +135,9 @@ var ErrNoSubscriber = errors.New("coordinator: no MQTT subscriber configured")
 // Disjointness is a property of these six and the maintenance filter
 // `<name>/maintenance/set/#`, which lives under another function and
 // cannot meet them. This daemon holds two other subscriptions — Home
-// Assistant's status topic and the sweep's transient `<prefix>/#`
-// window — and those two do overlap each other; see watchHomeAssistant
-// for why that is benign.
+// Assistant's status topic and the sweep's transient window on
+// `<prefix>/+/+/config` and `<prefix>/+/+/+/config` — which no longer
+// overlap each other since go-hamqtt v0.42.0; see watchHomeAssistant.
 //
 // It is also used as [hapub.StateConfig.CommandFilters], which refuses
 // a state publish that would land inside this process's own

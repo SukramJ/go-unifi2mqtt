@@ -315,9 +315,11 @@ func bridge(
 	// inside its first connect, and that hook publishes.
 	c.SetPublisher(breaker)
 	// The bridge availability marker goes around the breaker, and the
-	// asymmetry is the point: mqtt.Breaker counts ErrNotConnected as a
-	// failure, so a connection drop is exactly what opens the circuit —
-	// and the first thing a reconnected daemon does is announce its
+	// asymmetry is the point: mqtt.Breaker no longer counts
+	// ErrNotConnected (go-mqtt v1.9.0), but it still counts
+	// ErrConnectionLost and ErrAckTimeout, so the publishes a connection
+	// drop cuts off can still leave the circuit open — and the first
+	// thing a reconnected daemon does is announce its
 	// `connected` level. Behind the breaker that announcement fails fast
 	// with ErrCircuitOpen, nothing retries it, and the fleet sits
 	// unavailable under `availability_mode: "all"` behind the 0 the will

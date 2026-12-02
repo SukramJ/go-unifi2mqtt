@@ -293,8 +293,9 @@ func TestConfigTopicFormIsTheFiveSegmentNodeIDForm(t *testing.T) {
 // and records that a four-segment device bundle falls outside it, so it
 // would be invisible to the sweep's rebuild step in both directions.
 //
-// The sweep subscribes to the wider `<prefix>/#`, not to this filter;
-// see the note on hass.ConfigFilter.
+// The sweep subscribes to the wider pair `<prefix>/+/+/config` and
+// `<prefix>/+/+/+/config`, not to this filter alone; see the note on
+// hass.ConfigFilter.
 func TestConfigFilterMatchesEveryConfigTopic(t *testing.T) {
 	t.Parallel()
 

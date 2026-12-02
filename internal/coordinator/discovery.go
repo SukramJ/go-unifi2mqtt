@@ -129,16 +129,15 @@ func (c *Coordinator) forgetDiscovery(ctx context.Context, mac model.MAC) {
 // integration is ready to process discovery; announcing immediately
 // means the payloads are dropped (CONCEPT.md §6.5).
 //
-// This subscription is the one exception to the disjointness the six
-// command filters are held to, and it stopped being disjoint at phase 9
-// step 5 rather than being written that way: the orphan sweep's
-// snapshot window is `<prefix>/#`, which contains `<prefix>/status`, so
-// for the few seconds the window is open a retained "online" arrives
-// twice. It is benign and bounded — c.rediscover is buffered-1 with
-// drop-on-full, so the worst case is one extra re-announce, and the
-// window is torn down again — but it is an overlap, and a reader who
-// takes "every subscription is disjoint" from the command filters would
-// be wrong here.
+// This subscription was the one exception to the disjointness the six
+// command filters are held to from phase 9 step 5, when the orphan
+// sweep's snapshot window was `<prefix>/#`, which contains
+// `<prefix>/status`. Since go-hamqtt v0.42.0 (HQ-P1-peer-04) the window
+// subscribes `<prefix>/+/+/config` and `<prefix>/+/+/+/config`, which
+// cannot match `<prefix>/status`, so a retained "online" no longer
+// arrives twice while the window is open. Were it to again, it stays
+// benign and bounded: c.rediscover is buffered-1 with drop-on-full, so
+// the worst case is one extra re-announce.
 func (c *Coordinator) watchHomeAssistant(ctx context.Context, sub Subscriber) error {
 	if c.hass == nil || sub == nil {
 		return nil

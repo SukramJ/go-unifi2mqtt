@@ -267,8 +267,11 @@ again, so it is honoured only when the daemon knows it is supervised:
 `UNIFI_SUPERVISED=1` (or `0` to refuse), otherwise detected — systemd,
 Kubernetes, a container. A container without a restart policy is
 detected as supervised too, and a restart then stops it for good; set
-`UNIFI_SUPERVISED=0` there. The Home Assistant add-on refuses it (see
-its documentation).
+`UNIFI_SUPERVISED=0` there. A `restart` within 30 seconds of the
+daemon's start is refused too (logged as
+`publisher.maintenance.restart_refused`), so a repeated or retained
+command cannot restart it in a loop. The Home Assistant add-on refuses
+it (see its documentation).
 
 **Security.** Anyone allowed to publish on the broker can change the
 log level and restart the daemon. Give the daemon's broker user an ACL

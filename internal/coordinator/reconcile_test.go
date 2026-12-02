@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	hapub "sukramj.dev/go-hamqtt/publisher"
 	mqtt "sukramj.dev/go-mqtt"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
@@ -27,45 +28,58 @@ func (s *fakeSubscriber) Unsubscribe(_ context.Context, filter string) error {
 	return nil
 }
 
-// deliverRetained replays retained payloads to the handler registered
-// for filter, the way a broker does right after a subscribe. It waits
-// for the subscription first, because the reconcile runs concurrently
-// with the test.
-func (s *fakeSubscriber) deliverRetained(t *testing.T, filter string, msgs map[string][]byte) {
+// deliverRetained replays retained payloads to the handlers registered
+// for filters, the way a broker does right after a subscribe: each
+// message, with the retain bit set, to every one of those filters it
+// matches. It waits for every subscription first, because the reconcile
+// runs concurrently with the test.
+func (s *fakeSubscriber) deliverRetained(t *testing.T, filters []string, msgs map[string][]byte) {
 	t.Helper()
 
-	var h mqtt.MessageHandler
+	handlers := make([]mqtt.MessageHandler, len(filters))
 	deadline := time.Now().Add(2 * time.Second)
-	for h == nil {
-		if time.Now().After(deadline) {
-			t.Fatalf("no subscription to %s appeared", filter)
-		}
-		s.mu.Lock()
-		for i, f := range s.filters {
-			if f == filter {
-				h = s.handlers[i]
+	for i, filter := range filters {
+		for handlers[i] == nil {
+			if time.Now().After(deadline) {
+				t.Fatalf("no subscription to %s appeared", filter)
 			}
-		}
-		s.mu.Unlock()
-		if h == nil {
-			time.Sleep(5 * time.Millisecond)
+			s.mu.Lock()
+			for j, f := range s.filters {
+				if f == filter {
+					handlers[i] = s.handlers[j]
+				}
+			}
+			s.mu.Unlock()
+			if handlers[i] == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
 		}
 	}
 	for topic, payload := range msgs {
-		h(&mqtt.Message{Topic: topic, Payload: payload})
+		for i, filter := range filters {
+			if hapub.MatchFilter(filter, topic) {
+				handlers[i](&mqtt.Message{Topic: topic, Payload: payload, Retain: true})
+			}
+		}
 	}
 }
 
-// sweepWindow is the filter the orphan sweep actually subscribes.
+// sweepWindows are the filters the orphan sweep actually subscribes.
 //
 // ADR 0070 phase 9 step 5 moved the snapshot onto
-// [hapub.Runtime.Sweep], which opens `<prefix>/#` where this daemon
-// subscribed `<prefix>/+/+/+/config`: one parser sees all three
-// discovery topic forms instead of a wildcard shape that matches only
-// one. It is derived from the runtime's own prefix rather than spelled
-// again, and TestTheSweepWindowIsTheWholeDiscoveryPrefix drives a real
-// pass and reads the filter off the subscriber so this cannot drift.
-func sweepWindow(c *Coordinator) string { return c.ha().Prefix() + "/#" }
+// [hapub.Runtime.Sweep]. Since go-hamqtt v0.42.0 (HQ-P1-peer-04) its
+// window subscribes `<prefix>/+/+/config` and `<prefix>/+/+/+/config`
+// instead of `<prefix>/#`: together they cover every discovery topic
+// form, and a retained birth on `<prefix>/status` no longer reaches the
+// birth watch through the window. The sweep also collects only retained
+// deliveries, which deliverRetained marks as such. Derived from the
+// runtime's own prefix rather than spelled again, and
+// TestTheSweepWindowCoversEveryConfigTopicForm drives a real pass and
+// reads the filters off the subscriber so this cannot drift.
+func sweepWindows(c *Coordinator) []string {
+	p := c.ha().Prefix()
+	return []string{p + "/+/+/config", p + "/+/+/+/config"}
+}
 
 // reconcileHarness is a harness whose sweep timings are short enough to
 // run in a test, wired to a subscriber that can replay retained configs.
@@ -156,7 +170,7 @@ func TestReconcileRetractsOnlyWhatThisProcessPublished(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(ctx) }()
 
-	sub.deliverRetained(t, sweepWindow(h.c), map[string][]byte{
+	sub.deliverRetained(t, sweepWindows(h.c), map[string][]byte{
 		live:    ownConfig(h.c, "unifi_00005e005302_state"),
 		givenUp: ownConfig(h.c, "unifi_00005e005302_port_9_poe"),
 		pastRun: ownConfig(h.c, "unifi_00005e0053ff_state"),
@@ -207,11 +221,11 @@ func TestReconcileUnsubscribes(t *testing.T) {
 
 	sub.mu.Lock()
 	defer sub.mu.Unlock()
-	want := sweepWindow(h.c)
-	if slices.Contains(sub.unsubscribed, want) {
-		return
+	for _, want := range sweepWindows(h.c) {
+		if !slices.Contains(sub.unsubscribed, want) {
+			t.Errorf("unsubscribed = %v, want %s among them", sub.unsubscribed, want)
+		}
 	}
-	t.Errorf("unsubscribed = %v, want %s among them", sub.unsubscribed, want)
 }
 
 // The failure this design exists to prevent. Before the device poll has
@@ -229,7 +243,7 @@ func TestReconcileNeverSweepsBeforeItsSourceReported(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(ctx) }()
 
-	sub.deliverRetained(t, sweepWindow(h.c), map[string][]byte{
+	sub.deliverRetained(t, sweepWindows(h.c), map[string][]byte{
 		device: ownConfig(h.c, "unifi_00005e005302_state"),
 	})
 
@@ -488,7 +502,7 @@ func TestOwnershipCannotSeparateTwoConsolesOnOneRoot(t *testing.T) {
 	h.broker.reset()
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(ctx) }()
-	sub.deliverRetained(t, sweepWindow(h.c), map[string][]byte{sibling: payload})
+	sub.deliverRetained(t, sweepWindows(h.c), map[string][]byte{sibling: payload})
 	if err := <-done; err != nil {
 		t.Fatalf("reconcileOrphans: %v", err)
 	}
@@ -550,7 +564,7 @@ func TestAStaggeredUpgradeDoesNotDeleteTheSiblingsFleet(t *testing.T) {
 	h.broker.reset()
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(ctx) }()
-	sub.deliverRetained(t, sweepWindow(h.c), fleet)
+	sub.deliverRetained(t, sweepWindows(h.c), fleet)
 	if err := <-done; err != nil {
 		t.Fatalf("reconcileOrphans: %v", err)
 	}
@@ -595,7 +609,7 @@ func runSweepOver(t *testing.T, h *harness, sub *fakeSubscriber, tree map[string
 
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(t.Context()) }()
-	sub.deliverRetained(t, sweepWindow(h.c), tree)
+	sub.deliverRetained(t, sweepWindows(h.c), tree)
 	if err := <-done; err != nil {
 		t.Fatalf("reconcileOrphans: %v", err)
 	}

@@ -812,7 +812,8 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   stopped, or by a filter that used to match more clients, stays retained on
   the broker: HA recreates the entity on every start and it sits `unavailable`
   forever with nothing to explain it. So on start the daemon opens a snapshot
-  window on `<HASS_BASE_TOPIC>/#`, collects what the broker replays, and clears
+  window on `<HASS_BASE_TOPIC>/+/+/config` and `<HASS_BASE_TOPIC>/+/+/+/config`
+  (every config topic form), collects what the broker replays, and clears
   what it *claimed* but no longer publishes. `HASS_CLEANUP: false` disables it.
 
   **Ownership is recorded, not inferred.** The sweep does not ask the payload

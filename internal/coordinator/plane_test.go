@@ -529,8 +529,8 @@ func TestSubscriptionFiltersCannotOverlap(t *testing.T) {
 
 	// The sweep window and the Home Assistant birth subscription live in
 	// another tree entirely, so no command handler can be reached twice
-	// however wide the sweep's `<prefix>/#` is.
-	for _, f := range []string{sweepWindow(c), c.cfg.HASSBaseTopic + "/status"} {
+	// whatever the sweep's filters under `<prefix>/` are.
+	for _, f := range append(sweepWindows(c), c.cfg.HASSBaseTopic+"/status") {
 		for _, cmd := range filters {
 			if strings.HasPrefix(f, c.topics.name()+"/") {
 				t.Errorf("%s is inside this daemon's own tree alongside %s", f, cmd)
@@ -905,9 +905,10 @@ func TestThePlanesRefuseToSubscribeWithoutASubscriber(t *testing.T) {
 // The availability marker goes around the circuit breaker, and
 // everything else goes through it.
 //
-// [mqtt.Breaker] counts ErrNotConnected as a failure, so a connection
-// drop is exactly what opens the circuit — and the first thing a
-// reconnected daemon does is announce itself online. Driven against a
+// [mqtt.Breaker] still counts ErrConnectionLost and ErrAckTimeout (only
+// ErrNotConnected is neutral since go-mqtt v1.9.0), so a connection drop
+// can still leave the circuit open — and the first thing a reconnected
+// daemon does is announce itself online. Driven against a
 // deliberately tripped breaker, which is the state a reconnect actually
 // finds.
 func TestTheAvailabilityMarkerDoesNotGoThroughTheBreaker(t *testing.T) {
@@ -947,13 +948,15 @@ func TestTheAvailabilityMarkerDoesNotGoThroughTheBreaker(t *testing.T) {
 
 // --- the sweep ---------------------------------------------------------
 
-// The sweep's snapshot window is the whole discovery prefix, and it is
-// torn down again.
+// The sweep's snapshot window covers every discovery config topic form
+// — `<prefix>/+/+/config` and `<prefix>/+/+/+/config` since go-hamqtt
+// v0.42.0 (HQ-P1-peer-04), no longer `<prefix>/#` — and it is torn down
+// again.
 //
 // Derived by driving a real pass rather than by asking an accessor, so
 // the helper the other reconcile tests use cannot drift from what is
 // actually subscribed.
-func TestTheSweepWindowIsTheWholeDiscoveryPrefix(t *testing.T) {
+func TestTheSweepWindowCoversEveryConfigTopicForm(t *testing.T) {
 	t.Parallel()
 
 	h, sub := newReconcileHarness(t, hassConfig(t))
@@ -966,12 +969,19 @@ func TestTheSweepWindowIsTheWholeDiscoveryPrefix(t *testing.T) {
 
 	sub.mu.Lock()
 	defer sub.mu.Unlock()
-	want := h.c.cfg.HASSBaseTopic + "/#"
-	if !slices.Contains(sub.filters, want) {
-		t.Errorf("subscribed = %v, want %s among them", sub.filters, want)
+	for _, want := range []string{
+		h.c.cfg.HASSBaseTopic + "/+/+/config",
+		h.c.cfg.HASSBaseTopic + "/+/+/+/config",
+	} {
+		if !slices.Contains(sub.filters, want) {
+			t.Errorf("subscribed = %v, want %s among them", sub.filters, want)
+		}
+		if !slices.Contains(sub.unsubscribed, want) {
+			t.Errorf("unsubscribed = %v, want %s among them", sub.unsubscribed, want)
+		}
 	}
-	if !slices.Contains(sub.unsubscribed, want) {
-		t.Errorf("unsubscribed = %v, want %s among them", sub.unsubscribed, want)
+	if slices.Contains(sub.filters, h.c.cfg.HASSBaseTopic+"/#") {
+		t.Errorf("subscribed = %v, the sweep must no longer open %s/#", sub.filters, h.c.cfg.HASSBaseTopic)
 	}
 }
 
@@ -1015,7 +1025,7 @@ func TestTheSweepWindowCollectsOnlyThisDaemonsOwnShape(t *testing.T) {
 		got, err := h.c.collectRetainedConfigs(t.Context())
 		done <- result{got, err}
 	}()
-	sub.deliverRetained(t, sweepWindow(h.c), tree)
+	sub.deliverRetained(t, sweepWindows(h.c), tree)
 
 	res := <-done
 	if res.err != nil {
@@ -1092,7 +1102,7 @@ func TestReportOnlySweepOverTheRealFleet(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() { done <- h.c.reconcileOrphans(ctx) }()
-	sub.deliverRetained(t, sweepWindow(h.c), tree)
+	sub.deliverRetained(t, sweepWindows(h.c), tree)
 	if err := <-done; err != nil {
 		t.Fatalf("reconcileOrphans: %v", err)
 	}
@@ -1313,22 +1323,35 @@ func TestOnlyTheAvailabilityMarkerBypassesTheBreaker(t *testing.T) {
 
 // The maintenance topics act on the daemon itself: `loglevel` on the
 // handler's level, `restart` on the graceful shutdown — and the restart
-// only where something restarts the process afterwards.
+// only where something restarts the process afterwards, and not within
+// the restart latch after the process start (go-hamqtt v0.42.0,
+// HQ-P0-cmd-20): the test process has just started, so the default
+// latch refuses, and only the case without a latch shuts down.
 func TestMaintenanceReachesTheDaemon(t *testing.T) {
 	t.Parallel()
 
-	for _, supervised := range []bool{false, true} {
+	for _, tc := range []struct {
+		supervised   bool
+		latch        time.Duration
+		wantShutdown bool
+	}{
+		{supervised: false, latch: -1, wantShutdown: false},
+		{supervised: true, latch: -1, wantShutdown: true},
+		{supervised: true, latch: 0, wantShutdown: false},
+	} {
+		supervised := tc.supervised
 		var level slog.LevelVar
 		shutdown := make(chan struct{}, 1)
 		c := New(Deps{
-			Cfg:         testConfig(),
-			Site:        testSite(),
-			Source:      newFakeSource(),
-			MQTT:        &fakeBroker{},
-			Logger:      slog.New(slog.DiscardHandler),
-			SetLogLevel: level.Set,
-			Supervised:  func() bool { return supervised },
-			Shutdown:    func() { shutdown <- struct{}{} },
+			Cfg:          testConfig(),
+			Site:         testSite(),
+			Source:       newFakeSource(),
+			MQTT:         &fakeBroker{},
+			Logger:       slog.New(slog.DiscardHandler),
+			SetLogLevel:  level.Set,
+			Supervised:   func() bool { return supervised },
+			Shutdown:     func() { shutdown <- struct{}{} },
+			RestartLatch: tc.latch,
 		})
 		t.Cleanup(c.Close)
 		sub := &fakeSubscriber{}
@@ -1358,12 +1381,12 @@ func TestMaintenanceReachesTheDaemon(t *testing.T) {
 		send("unifi/maintenance/set/restart", "")
 		select {
 		case <-shutdown:
-			if !supervised {
-				t.Error("an unsupervised daemon shut down on restart; nothing would start it again")
+			if !tc.wantShutdown {
+				t.Errorf("supervised=%v latch=%v: the daemon shut down on restart", supervised, tc.latch)
 			}
 		case <-time.After(500 * time.Millisecond):
-			if supervised {
-				t.Error("a supervised daemon ignored restart")
+			if tc.wantShutdown {
+				t.Errorf("supervised=%v latch=%v: the daemon ignored restart", supervised, tc.latch)
 			}
 		}
 	}
