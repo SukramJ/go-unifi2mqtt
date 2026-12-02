@@ -16,6 +16,11 @@
 - A publish refused while the broker connection is down no longer counts
   toward opening the MQTT circuit breaker, so the first publishes after
   a reconnect are no longer refused.
+- A `set` command whose value is wrapped and empty or blank
+  (`{"val":""}`, `{"val":"  "}`) is now dropped like an empty payload
+  (logged at debug as `publisher.command.empty_set`), and a wrapped
+  string value loses its leading and trailing spaces, as a plain payload
+  already did.
 
 # Version 3.1.0 (2026-10-27)
 

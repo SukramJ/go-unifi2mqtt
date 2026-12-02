@@ -67,7 +67,8 @@ func TestEveryEntryCarriesTheBridgeAvailabilityTopic(t *testing.T) {
 
 // Every config topic this daemon writes has to match [ConfigFilter] —
 // the five-segment form, ending in `config`. The sweep's window is the
-// wider `<prefix>/#`, so a topic failing this is still *seen*; what it
+// wider pair `<prefix>/+/+/config` and `<prefix>/+/+/+/config` (go-hamqtt
+// v0.42.0), so a topic failing this is still *seen*; what it
 // falls out of is the shape ConfigTopicFor can rebuild, which is how
 // the claim list is keyed. One that does not match is never matched
 // back to a claim and can never be cleared.

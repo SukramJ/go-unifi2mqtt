@@ -605,17 +605,20 @@ func TestHamqttBundlesValidate(t *testing.T) {
 		bundles, components, trackers)
 }
 
-// TestHamqttFleetHasNoDeviceCollisions holds the fleet to Home
-// Assistant's device identity as go-hamqtt v0.42.0 states it (go-hamqtt
-// decision 75, api-162): two device blocks are one device when they
-// share an identifier or a MAC connection (compared normalised), and a
-// device needs a non-empty primary identifier ([hamodel.Identity.Valid]).
-// A client whose MAC equalled an infrastructure device's, or two devices
-// behind one placeholder MAC, would be merged by Home Assistant's device
-// registry in the per-entity form this bridge publishes, and refused
-// with publisher.ErrDeviceCollision in the bundle form. The bundles are
-// driven through a real [hapub.Runtime.PublishBundle] so the rule is the
-// library's own, not a second spelling of it.
+// TestHamqttFleetHasNoDeviceCollisions checks two things over every
+// surface scenario's rendered bundles. First, by hand, that each
+// bundle's device block has a non-empty first identifier — the primary
+// that go-hamqtt v0.42.0's Identity.Valid requires (api-162); the bundles
+// come from discovery.Render, which already refuses an invalid identity,
+// so this restates it on the rendered output. Second, that no bundle
+// collides with another under go-hamqtt decision 75: each bundle is
+// published through a real [hapub.Runtime.PublishBundle] on one runtime,
+// whose ErrDeviceCollision rule (a shared identifier or a shared MAC
+// connection, compared normalised, is one device) is the library's own,
+// not a second spelling of it. A client whose MAC equalled an
+// infrastructure device's, or two devices behind one placeholder MAC,
+// would fail here; in the per-entity form this bridge publishes, Home
+// Assistant's device registry would merge them.
 func TestHamqttFleetHasNoDeviceCollisions(t *testing.T) {
 	t.Parallel()
 

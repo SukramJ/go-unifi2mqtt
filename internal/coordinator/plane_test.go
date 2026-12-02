@@ -1325,8 +1325,9 @@ func TestOnlyTheAvailabilityMarkerBypassesTheBreaker(t *testing.T) {
 // handler's level, `restart` on the graceful shutdown — and the restart
 // only where something restarts the process afterwards, and not within
 // the restart latch after the process start (go-hamqtt v0.42.0,
-// HQ-P0-cmd-20): the test process has just started, so the default
-// latch refuses, and only the case without a latch shuts down.
+// HQ-P0-cmd-20). Deps.RestartLatch reaches the instance both ways: no
+// latch (-1) lets a supervised restart through, an hour-long latch
+// refuses it whatever the test binary's age.
 func TestMaintenanceReachesTheDaemon(t *testing.T) {
 	t.Parallel()
 
@@ -1337,7 +1338,7 @@ func TestMaintenanceReachesTheDaemon(t *testing.T) {
 	}{
 		{supervised: false, latch: -1, wantShutdown: false},
 		{supervised: true, latch: -1, wantShutdown: true},
-		{supervised: true, latch: 0, wantShutdown: false},
+		{supervised: true, latch: time.Hour, wantShutdown: false},
 	} {
 		supervised := tc.supervised
 		var level slog.LevelVar
