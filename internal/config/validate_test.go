@@ -438,3 +438,24 @@ func TestWithoutMQTTRelaxesBrokerRequirement(t *testing.T) {
 		t.Errorf("error = %v, want the capability coupling to still fire", err)
 	}
 }
+
+// HASS_BIRTH_TOPIC is optional: unset it is empty (go-hamqtt's default,
+// homeassistant/status, applies), set it is the trimmed value, and a
+// value that is not an MQTT topic name is refused naming the key.
+func TestHASSBirthTopic(t *testing.T) {
+	if got := mustLoad(t, minimal, nil).HASSBirthTopic; got != "" {
+		t.Errorf("unset: HASS_BIRTH_TOPIC = %q, want empty", got)
+	}
+	if got := mustLoad(t, minimal+"HASS_BIRTH_TOPIC: \" ha/birth \"\n", nil).HASSBirthTopic; got != "ha/birth" {
+		t.Errorf("set: HASS_BIRTH_TOPIC = %q, want ha/birth", got)
+	}
+	if got := mustLoad(t, minimal, MapEnv{"UNIFI_HASS_BIRTH_TOPIC": "ha/birth"}).HASSBirthTopic; got != "ha/birth" {
+		t.Errorf("env: HASS_BIRTH_TOPIC = %q, want ha/birth", got)
+	}
+	for _, bad := range []string{"ha/#", "ha/+/status", "ha/\x00"} {
+		_, err := loadYAML(t, minimal, MapEnv{"UNIFI_HASS_BIRTH_TOPIC": bad})
+		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
+			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
+		}
+	}
+}

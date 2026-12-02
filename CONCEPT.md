@@ -812,7 +812,8 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   stopped, or by a filter that used to match more clients, stays retained on
   the broker: HA recreates the entity on every start and it sits `unavailable`
   forever with nothing to explain it. So on start the daemon opens a snapshot
-  window on `<HASS_BASE_TOPIC>/#`, collects what the broker replays, and clears
+  window on `<HASS_BASE_TOPIC>/+/+/config` and `<HASS_BASE_TOPIC>/+/+/+/config`
+  (every config topic form), collects what the broker replays, and clears
   what it *claimed* but no longer publishes. `HASS_CLEANUP: false` disables it.
 
   **Ownership is recorded, not inferred.** The sweep does not ask the payload
@@ -877,7 +878,8 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   succeeds (classic health against a console that rejects the login) stops
   holding the sweep back after a timeout, so the classes that did report are
   still tidied.
-- **HA birth message:** the daemon subscribes to `homeassistant/status` and
+- **HA birth message:** the daemon subscribes to `HASS_BIRTH_TOPIC`
+  (default `homeassistant/status`, whatever `HASS_BASE_TOPIC` is) and
   republishes the whole discovery `HASS_BIRTH_GRACETIME` seconds after HA
   announces `online`.
 

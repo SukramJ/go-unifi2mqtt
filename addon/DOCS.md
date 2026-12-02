@@ -86,6 +86,7 @@ controller API to fill those gaps.
 | `mqtt_tls_insecure` | `false` | **Dangerous:** accept any broker certificate. Only for a self-signed broker you control; prefer `mqtt_tls_ca`. Refused together with `mqtt_tls_ca`. |
 | `hass_enable` | `true` | Publish Home Assistant discovery. |
 | `hass_base_topic` | `homeassistant` | Discovery prefix. Only change this if you changed it in the MQTT integration too. |
+| `hass_birth_topic` | *(empty)* | Where Home Assistant announces itself (its MQTT birth message). Empty means Home Assistant's default, `homeassistant/status`, whatever the discovery prefix. Set it only if you changed the birth topic in the MQTT integration's options. |
 | `hass_cleanup` | `true` | On start, remove the discovery configs **this run of the add-on published and has since given up**. A config it did not publish itself is never removed, even one that looks exactly like its own — two UniFi consoles bridged to one broker publish indistinguishable configs, and removing the wrong one deletes another console's entities from Home Assistant with nothing in any log to say so. Leftovers from an earlier version or a removed device are therefore listed in the log (`reconcile_unclaimed`) instead of removed; see Troubleshooting. |
 
 #### TLS to the broker

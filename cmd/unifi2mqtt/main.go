@@ -314,23 +314,24 @@ func bridge(
 	// Must happen before Start: the lifecycle calls OnConnect from
 	// inside its first connect, and that hook publishes.
 	c.SetPublisher(breaker)
-	// The bridge availability marker goes around the breaker, and the
-	// asymmetry is the point: mqtt.Breaker counts ErrNotConnected as a
-	// failure, so a connection drop is exactly what opens the circuit —
-	// and the first thing a reconnected daemon does is announce its
-	// `connected` level. Behind the breaker that announcement fails fast
-	// with ErrCircuitOpen, nothing retries it, and the fleet sits
-	// unavailable under `availability_mode: "all"` behind the 0 the will
-	// just wrote. At shutdown it is worse: a graceful DISCONNECT
-	// suppresses the will, so a marker the breaker refused leaves a
-	// retained 2 standing forever.
+	// The bridge availability marker goes around the breaker. On a
+	// reconnect the lifecycle's first OnConnect callback resets the
+	// breaker (newMQTTLifecycle), so the `connected` announcement that
+	// follows no longer meets a circuit the drop opened. The direct path
+	// stays for what the reset does not cover: a marker publish racing the
+	// reconnect while publishes cut off by the drop (ErrConnectionLost,
+	// ErrAckTimeout, which the breaker still counts) are reopening the
+	// circuit, and the shutdown path, where a graceful DISCONNECT
+	// suppresses the will, so a marker the breaker refused would leave a
+	// retained 2 standing forever. Under `availability_mode: "all"` one
+	// lost marker greys out the whole fleet, and nothing retries it.
 	c.SetDirectPublisher(mqttClient)
 	// Subscriptions go to the client directly rather than through the
 	// breaker: they are startup-path calls with their own SUBACK-bounded
 	// wait, and must not be rejected during a publish-side brownout.
 	c.SetSubscriber(mqttClient)
 
-	lifecycle := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), mqttClient)
+	lifecycle := newMQTTLifecycle(mqttClient, breaker)
 	lifecycle.OnConnect(c.OnConnect)
 
 	// Lifecycle.Start makes exactly one connect attempt and reports its
@@ -684,4 +685,16 @@ func bridgeWill(w hapub.Will) *mqtt.Will {
 		QoS:     mqtt.QoS(w.QoS),
 		Retain:  w.Retain,
 	}
+}
+
+// newMQTTLifecycle builds the client's reconnect lifecycle with the
+// breaker's Reset as its first OnConnect callback, ahead of every
+// announcement registered after it. A connection drop fails each QoS 1
+// publish in flight with ErrConnectionLost, and each counts, so one drop
+// can leave the circuit open although the link is back; go-mqtt v1.9.0
+// recommends Breaker.Reset from Lifecycle.OnConnect for exactly this.
+func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecycle {
+	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)
+	lc.OnConnect(func(context.Context) { breaker.Reset() })
+	return lc
 }

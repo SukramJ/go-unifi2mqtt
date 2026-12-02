@@ -99,10 +99,11 @@ func (c Class) String() string {
 //
 // # It is not subscribed to by anything, and that is deliberate
 //
-// The orphan sweep does *not* use this filter. It opens a go-hamqtt
-// snapshot window over `<prefix>/#` (see collectRetainedConfigs in the
-// coordinator), which is strictly wider — it also replays
-// `<prefix>/status` and any four-segment device bundle. Nothing in the
+// The orphan sweep does *not* use this filter alone. It opens a go-hamqtt
+// snapshot window (see collectRetainedConfigs in the coordinator) over
+// `<prefix>/+/+/config` and `<prefix>/+/+/+/config` since go-hamqtt
+// v0.42.0 (`<prefix>/#` before it), which is strictly wider — it also
+// replays any four-segment device bundle. Nothing in the
 // production path calls this function, so an audit that greps for
 // callers finds none, and CONCEPT.md described it as the subscription
 // until that was corrected.

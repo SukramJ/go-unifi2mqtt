@@ -267,8 +267,11 @@ again, so it is honoured only when the daemon knows it is supervised:
 `UNIFI_SUPERVISED=1` (or `0` to refuse), otherwise detected — systemd,
 Kubernetes, a container. A container without a restart policy is
 detected as supervised too, and a restart then stops it for good; set
-`UNIFI_SUPERVISED=0` there. The Home Assistant add-on refuses it (see
-its documentation).
+`UNIFI_SUPERVISED=0` there. A `restart` within 30 seconds of the
+daemon's start is refused too (logged as
+`publisher.maintenance.restart_refused`), so a repeated or retained
+command cannot restart it in a loop. The Home Assistant add-on refuses
+it (see its documentation).
 
 **Security.** Anyone allowed to publish on the broker can change the
 log level and restart the daemon. Give the daemon's broker user an ACL
@@ -277,6 +280,13 @@ publish rights only where they need them, and on a broker that cannot
 be secured set `MQTT_MAINTENANCE: false`.
 
 ### Discovery
+
+When Home Assistant announces itself (its MQTT birth message), the
+daemon republishes discovery after `HASS_BIRTH_GRACETIME`. It listens on
+`homeassistant/status` whatever `HASS_BASE_TOPIC` is — Home Assistant's
+default birth topic does not follow the discovery prefix — or on
+`HASS_BIRTH_TOPIC` if you changed the birth topic in the MQTT
+integration's options.
 
 Discovery configs are retained too. On start the daemon reads back what
 is retained under the discovery prefix and clears the orphans among

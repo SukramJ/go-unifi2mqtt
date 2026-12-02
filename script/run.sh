@@ -79,6 +79,9 @@ export UNIFI_SUPERVISED=0
 # --- Home Assistant discovery ---
 export UNIFI_HASS_ENABLE="$(bashio::config 'hass_enable')"
 export UNIFI_HASS_BASE_TOPIC="$(bashio::config 'hass_base_topic')"
+if bashio::config.has_value 'hass_birth_topic'; then
+  export UNIFI_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+fi
 export UNIFI_HASS_CLEANUP="$(bashio::config 'hass_cleanup')"
 
 # --- Polling cadences (seconds) ---

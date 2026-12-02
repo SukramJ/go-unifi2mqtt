@@ -18,6 +18,7 @@ import (
 
 	hacatalog "sukramj.dev/go-ha-catalog"
 	"sukramj.dev/go-hamqtt/discovery"
+	hapub "sukramj.dev/go-hamqtt/publisher"
 	mqtt "sukramj.dev/go-mqtt"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
@@ -602,6 +603,41 @@ func TestHamqttBundlesValidate(t *testing.T) {
 	}
 	t.Logf("%d bundles, %d components, %d device_tracker components, all accepted",
 		bundles, components, trackers)
+}
+
+// TestHamqttFleetHasNoDeviceCollisions checks two things over every
+// surface scenario's rendered bundles. First, by hand, that each
+// bundle's device block has a non-empty first identifier — the primary
+// that go-hamqtt v0.42.0's Identity.Valid requires (api-162); the bundles
+// come from discovery.Render, which already refuses an invalid identity,
+// so this restates it on the rendered output. Second, that no bundle
+// collides with another under go-hamqtt decision 75: each bundle is
+// published through a real [hapub.Runtime.PublishBundle] on one runtime,
+// whose ErrDeviceCollision rule (a shared identifier or a shared MAC
+// connection, compared normalised, is one device) is the library's own,
+// not a second spelling of it. A client whose MAC equalled an
+// infrastructure device's, or two devices behind one placeholder MAC,
+// would fail here; in the per-entity form this bridge publishes, Home
+// Assistant's device registry would merge them.
+func TestHamqttFleetHasNoDeviceCollisions(t *testing.T) {
+	t.Parallel()
+
+	for _, sc := range surfaceScenarios() {
+		rendered, err := scenarioDiscovery(t, sc).
+			HamqttBundles(buildHamqttInputs(t, sc), hamqttOrigin())
+		if err != nil {
+			t.Fatalf("%s: HamqttBundles: %v", sc.name, err)
+		}
+		rt := hapub.New(nopTransport{}, hapub.Config{Logger: slog.New(slog.DiscardHandler)})
+		for _, b := range rendered {
+			if len(b.Device.Identifiers) == 0 || b.Device.Identifiers[0] == "" {
+				t.Errorf("%s: bundle %s has no primary identifier", sc.name, b.NodeID)
+			}
+			if _, err := rt.PublishBundle(t.Context(), b); err != nil {
+				t.Errorf("%s: bundle %s: %v", sc.name, b.NodeID, err)
+			}
+		}
+	}
 }
 
 // go-hamqtt v0.34.0's discovery.CheckBundleAvailability was weighed

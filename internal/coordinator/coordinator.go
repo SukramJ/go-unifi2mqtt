@@ -120,6 +120,12 @@ type Deps struct {
 	// takes, which writes `<name>/connected` 0 and exits 0. It is what a
 	// maintenance restart calls.
 	Shutdown func()
+	// RestartLatch is how long after the process start a maintenance
+	// `restart` is refused ([hapub.InstanceConfig.RestartLatch]): zero is
+	// the library's default (30 s), a negative value none. Production
+	// leaves it zero; tests that restart a freshly started daemon pass a
+	// negative value.
+	RestartLatch time.Duration
 	// Clock stamps the status objects' `ts`; nil is [time.Now]. Tests
 	// pin it so the published surface is reproducible.
 	Clock func() time.Time
@@ -352,6 +358,7 @@ func New(d Deps) *Coordinator {
 		SetLogLevel:         d.SetLogLevel,
 		Supervised:          d.Supervised,
 		Shutdown:            d.Shutdown,
+		RestartLatch:        d.RestartLatch,
 		StatsInterval:       hapub.StatsInterval(d.Cfg.MQTTStatsInterval),
 		Logger:              log,
 	})

@@ -1,3 +1,42 @@
+# Unreleased
+
+## Changed
+
+- Dependency: `sukramj.dev/go-mqtt` 1.9.0 (was 1.8.0).
+- Dependency: `sukramj.dev/go-hamqtt` 0.42.0 (was 0.41.0).
+- Dependency: `sukramj.dev/go-ha-catalog` 0.5.0 (was 0.4.0).
+- `unifi/maintenance/set/restart` is refused within 30 seconds of the
+  daemon's start (logged as `publisher.maintenance.restart_refused`), so
+  a repeated command cannot restart a supervised daemon in a loop.
+- The startup cleanup of retained Home Assistant discovery configs
+  (`HASS_CLEANUP`) subscribes `<HASS_BASE_TOPIC>/+/+/config` and
+  `<HASS_BASE_TOPIC>/+/+/+/config` for its few seconds instead of
+  `<HASS_BASE_TOPIC>/#`, and reads only retained configs. What it clears
+  is unchanged.
+- A publish refused while the broker connection is down no longer counts
+  toward opening the MQTT circuit breaker, so the first publishes after
+  a reconnect are no longer refused.
+- A `set` command whose value is wrapped and empty or blank
+  (`{"val":""}`, `{"val":"  "}`) is now dropped like an empty payload
+  (logged at debug as `publisher.command.empty_set`), and a wrapped
+  string value loses its leading and trailing spaces, as a plain payload
+  already did.
+- **Home Assistant's birth is heard on `homeassistant/status` whatever
+  `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
+  default also under another discovery prefix; with a non-default
+  `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
+  never heard that birth. The add-on's default prefix is unaffected. If
+  you had moved Home Assistant's birth topic to `<HASS_BASE_TOPIC>/status`
+  to match, set `HASS_BIRTH_TOPIC` to that topic.
+- New option `HASS_BIRTH_TOPIC` (add-on: `hass_birth_topic`): the topic
+  Home Assistant announces itself on. Unset means Home Assistant's
+  default, `homeassistant/status`; set it only if you changed the birth
+  topic in the MQTT integration's options. A value with `+`, `#` or NUL
+  is refused at startup.
+- On every (re)connect to the broker the MQTT circuit breaker is closed
+  again, so publishes a connection drop failed cannot keep refusing the
+  first publishes on the new connection.
+
 # Version 3.1.0 (2026-10-27)
 
 ## Changed

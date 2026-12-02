@@ -296,8 +296,8 @@ func classNames(ready map[hass.Class]bool) []string {
 // whole of the evidence and not a second signal beside a payload
 // predicate.
 //
-// What the library does supply is the window itself: one subscription
-// that is torn down on every exit path — a cancelled context and a
+// What the library does supply is the window itself: subscriptions
+// that are torn down on every exit path — a cancelled context and a
 // broker that refuses the UNSUBSCRIBE included — a gate that stops a
 // failed teardown accumulating for the process lifetime, and one parser
 // for all three discovery topic forms instead of a wildcard shape that
@@ -305,9 +305,11 @@ func classNames(ready map[hass.Class]bool) []string {
 //
 // # The one wire-visible change
 //
-// The window is `<prefix>/#` where this daemon subscribed
-// `<prefix>/+/+/+/config`. For the few seconds it is open this daemon
-// *receives* every retained message under the discovery prefix; it acts
+// The window is `<prefix>/+/+/config` and `<prefix>/+/+/+/config`
+// (go-hamqtt v0.42.0; `<prefix>/#` before it) where this daemon
+// subscribed `<prefix>/+/+/+/config`. For the few seconds it is open
+// this daemon *receives* every retained config under the discovery
+// prefix — only retained deliveries are collected; it acts
 // on none that [hass.OwnsConfigTopic] and [hass.Discovery.IsOwnConfig]
 // do not both claim, and the pass retracts nothing at all. The widening
 // is in what it reads, never in what it writes.

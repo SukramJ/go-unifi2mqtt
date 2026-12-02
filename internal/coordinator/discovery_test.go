@@ -223,6 +223,34 @@ func TestRemovedPortClearsOnlyItsEntities(t *testing.T) {
 	}
 }
 
+// The birth subscription is the runtime's BirthTopic (go-hamqtt v0.42.0,
+// decision 72): homeassistant/status under a non-default HASS_BASE_TOPIC,
+// where `<HASS_BASE_TOPIC>/status` never heard Home Assistant's default
+// birth, and HASS_BIRTH_TOPIC when the operator set one.
+func TestTheBirthSubscriptionIsTheRuntimesBirthTopic(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ base, birth, want string }{
+		{base: "homeassistant", want: "homeassistant/status"},
+		{base: "ha-discovery", want: "homeassistant/status"},
+		{base: "ha-discovery", birth: "ha-discovery/status", want: "ha-discovery/status"},
+	} {
+		cfg := hassConfig(t)
+		cfg.HASSBaseTopic, cfg.HASSBirthTopic = tc.base, tc.birth
+		sub := &fakeSubscriber{}
+		h := newHarness(t, cfg)
+		if got := h.c.ha().BirthTopic(); got != tc.want {
+			t.Errorf("base %q birth %q: Runtime.BirthTopic() = %q, want %q", tc.base, tc.birth, got, tc.want)
+		}
+		if err := h.c.watchHomeAssistant(t.Context(), sub); err != nil {
+			t.Fatalf("watchHomeAssistant: %v", err)
+		}
+		if len(sub.filters) != 1 || sub.filters[0] != tc.want {
+			t.Errorf("base %q birth %q: subscribed %v, want [%s]", tc.base, tc.birth, sub.filters, tc.want)
+		}
+	}
+}
+
 // Home Assistant forgets MQTT-discovered entities on restart and relies
 // on integrations re-announcing them. Without this every HA restart
 // leaves the UniFi devices missing until the daemon restarts too.
