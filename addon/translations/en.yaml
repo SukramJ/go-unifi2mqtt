@@ -117,6 +117,12 @@ configuration:
     name: Discovery prefix
     description: >-
       Only change this if you also changed it in the MQTT integration.
+  hass_birth_topic:
+    name: Birth topic
+    description: >-
+      Where Home Assistant announces itself. Leave empty for Home
+      Assistant's default, homeassistant/status; set it only if you changed
+      the birth topic in the MQTT integration's options.
   hass_cleanup:
     name: Remove orphaned entities
     description: >-

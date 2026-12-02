@@ -118,6 +118,12 @@ configuration:
     name: Discovery-Präfix
     description: >-
       Nur ändern, wenn du es auch in der MQTT-Integration geändert hast.
+  hass_birth_topic:
+    name: Birth-Topic
+    description: >-
+      Wo sich Home Assistant meldet. Leer lassen für den Standard von Home
+      Assistant, homeassistant/status; nur setzen, wenn du das Birth-Topic
+      in den Optionen der MQTT-Integration geändert hast.
   hass_cleanup:
     name: Verwaiste Entitäten entfernen
     description: >-

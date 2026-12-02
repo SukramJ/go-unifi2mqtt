@@ -9,6 +9,8 @@ import (
 	"net"
 	"strings"
 
+	"sukramj.dev/go-mqtt/protocol"
+
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
 
@@ -164,6 +166,11 @@ func (c *Config) validate(o options) error {
 	}
 	if c.HASSEnable && strings.TrimSpace(c.HASSBaseTopic) == "" {
 		errs = append(errs, "HASS_BASE_TOPIC must not be empty when HASS_ENABLE is true")
+	}
+	if c.HASSBirthTopic != "" {
+		if err := protocol.ValidateTopicName(c.HASSBirthTopic); err != nil {
+			errs = append(errs, fmt.Sprintf("HASS_BIRTH_TOPIC %q is not a valid MQTT topic name: %v", c.HASSBirthTopic, err))
+		}
 	}
 	if c.WebEnable && strings.TrimSpace(c.WebBind) == "" {
 		errs = append(errs, "WEB_BIND must not be empty when WEB_ENABLE is true")

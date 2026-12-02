@@ -107,7 +107,12 @@ const (
 // lists are one string by construction rather than by convention.
 func (c *Coordinator) RuntimeConfig(log *slog.Logger) hapub.Config {
 	return hapub.Config{
-		Prefix:             c.cfg.HASSBaseTopic,
+		Prefix: c.cfg.HASSBaseTopic,
+		// Empty is go-hamqtt's default, homeassistant/status: Home
+		// Assistant's default birth topic whatever the discovery prefix
+		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
+		// changed it in the MQTT integration.
+		BirthTopic:         c.cfg.HASSBirthTopic,
 		Layout:             hass.NewLayout(c),
 		QoS:                AvailabilityQoS,
 		LegacyEntityTopics: hass.LegacyConfigTopicForms(),

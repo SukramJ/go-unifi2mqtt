@@ -281,6 +281,13 @@ be secured set `MQTT_MAINTENANCE: false`.
 
 ### Discovery
 
+When Home Assistant announces itself (its MQTT birth message), the
+daemon republishes discovery after `HASS_BIRTH_GRACETIME`. It listens on
+`homeassistant/status` whatever `HASS_BASE_TOPIC` is — Home Assistant's
+default birth topic does not follow the discovery prefix — or on
+`HASS_BIRTH_TOPIC` if you changed the birth topic in the MQTT
+integration's options.
+
 Discovery configs are retained too. On start the daemon reads back what
 is retained under the discovery prefix and clears the orphans among
 them — but only ones **it published itself during this run** and has

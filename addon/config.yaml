@@ -151,6 +151,9 @@ options:
   # --- Home Assistant discovery prefix ---
   # Only change this if you changed it in the MQTT integration too.
   hass_base_topic: homeassistant
+  # Only if you changed the birth topic in the MQTT integration's options;
+  # empty means Home Assistant's default, homeassistant/status.
+  hass_birth_topic: ""
   # Remove discovery configs this add-on owns but no longer publishes.
   hass_cleanup: true
 
@@ -209,6 +212,7 @@ schema:
   controls_client_block: bool
   controls_wlan_enable: bool
   hass_base_topic: str
+  hass_birth_topic: "str?"
   hass_cleanup: bool
   web_enable: bool
   language: "list(en|de)"

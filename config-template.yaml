@@ -105,6 +105,11 @@ MQTT_STATS_INTERVAL: 60 # Seconds between <name>/maintenance/stats; 0 = off
 # ---------------------------------------------------------------------------
 HASS_ENABLE: false # Publish auto-discovery config topics
 HASS_BASE_TOPIC: homeassistant # Discovery prefix configured in HA
+# Where Home Assistant announces itself (its MQTT birth message). Unset means
+# Home Assistant's default, homeassistant/status, whatever HASS_BASE_TOPIC
+# is. Set it only if you changed the birth topic in the MQTT integration's
+# options.
+# HASS_BIRTH_TOPIC: homeassistant/status
 HASS_BIRTH_GRACETIME: 15 # Seconds to wait after HA's birth message before republishing
 # On start, clear the retained discovery configs this run published and has
 # since given up. A config this process did not publish is never cleared,

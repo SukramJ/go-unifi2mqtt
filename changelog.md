@@ -21,6 +21,19 @@
   (logged at debug as `publisher.command.empty_set`), and a wrapped
   string value loses its leading and trailing spaces, as a plain payload
   already did.
+- **Home Assistant's birth is heard on `homeassistant/status` whatever
+  `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
+  default also under another discovery prefix; with a non-default
+  `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
+  never heard that birth. The add-on's default prefix is unaffected.
+- New option `HASS_BIRTH_TOPIC` (add-on: `hass_birth_topic`): the topic
+  Home Assistant announces itself on. Unset means Home Assistant's
+  default, `homeassistant/status`; set it only if you changed the birth
+  topic in the MQTT integration's options. A value with `+`, `#` or NUL
+  is refused at startup.
+- On every (re)connect to the broker the MQTT circuit breaker is closed
+  again, so publishes a connection drop failed cannot keep refusing the
+  first publishes on the new connection.
 
 # Version 3.1.0 (2026-10-27)
 

@@ -530,7 +530,7 @@ func TestSubscriptionFiltersCannotOverlap(t *testing.T) {
 	// The sweep window and the Home Assistant birth subscription live in
 	// another tree entirely, so no command handler can be reached twice
 	// whatever the sweep's filters under `<prefix>/` are.
-	for _, f := range append(sweepWindows(c), c.cfg.HASSBaseTopic+"/status") {
+	for _, f := range append(sweepWindows(c), c.ha().BirthTopic()) {
 		for _, cmd := range filters {
 			if strings.HasPrefix(f, c.topics.name()+"/") {
 				t.Errorf("%s is inside this daemon's own tree alongside %s", f, cmd)

@@ -173,6 +173,12 @@ type Config struct {
 
 	HASSEnable    bool   `yaml:"HASS_ENABLE"`
 	HASSBaseTopic string `yaml:"HASS_BASE_TOPIC"`
+	// HASSBirthTopic is where Home Assistant announces itself (its MQTT
+	// birth message). Empty means go-hamqtt's default,
+	// `homeassistant/status`, which is Home Assistant's default whatever
+	// the discovery prefix; set it only when the birth topic was changed
+	// in Home Assistant's MQTT integration options.
+	HASSBirthTopic string `yaml:"HASS_BIRTH_TOPIC"`
 	// HASSBirthGracetime is the delay in seconds between Home Assistant
 	// announcing "online" and the daemon republishing discovery.
 	HASSBirthGracetime int `yaml:"HASS_BIRTH_GRACETIME"`

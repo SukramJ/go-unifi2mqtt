@@ -148,6 +148,10 @@ func Load(r io.Reader, env Env, opts ...Option) (*Config, error) {
 		return nil, err
 	}
 
+	// A birth topic is compared byte for byte with what Home Assistant
+	// publishes; stray spaces from YAML or an env var would never match.
+	cfg.HASSBirthTopic = strings.TrimSpace(cfg.HASSBirthTopic)
+
 	// The MQTT default port depends on a setting that may only be known
 	// after the overlay, so it cannot live in defaults().
 	if cfg.MQTTTLS && cfg.MQTTPort == DefaultMQTTPort {
@@ -239,6 +243,7 @@ func applyEnv(cfg *Config, env Env) error {
 		// Home Assistant
 		"HASS_ENABLE":          boolean(&cfg.HASSEnable),
 		"HASS_BASE_TOPIC":      str(&cfg.HASSBaseTopic),
+		"HASS_BIRTH_TOPIC":     str(&cfg.HASSBirthTopic),
 		"HASS_BIRTH_GRACETIME": num(&cfg.HASSBirthGracetime),
 		"HASS_CLEANUP":         boolean(&cfg.HASSCleanup),
 

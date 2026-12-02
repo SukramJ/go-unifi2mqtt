@@ -129,6 +129,14 @@ func (c *Coordinator) forgetDiscovery(ctx context.Context, mac model.MAC) {
 // integration is ready to process discovery; announcing immediately
 // means the payloads are dropped (CONCEPT.md §6.5).
 //
+// The topic is the runtime's [hapub.Runtime.BirthTopic]: HASS_BIRTH_TOPIC
+// when set, otherwise `homeassistant/status` whatever HASS_BASE_TOPIC is,
+// because Home Assistant derives its default birth topic from the
+// constant default prefix, not from the configured discovery prefix
+// (go-hamqtt v0.42.0, decision 72). Before, this subscribed
+// `<HASS_BASE_TOPIC>/status` and never heard the default birth under
+// another prefix.
+//
 // This subscription was the one exception to the disjointness the six
 // command filters are held to from phase 9 step 5, when the orphan
 // sweep's snapshot window was `<prefix>/#`, which contains
@@ -143,7 +151,7 @@ func (c *Coordinator) watchHomeAssistant(ctx context.Context, sub Subscriber) er
 		return nil
 	}
 
-	topic := c.cfg.HASSBaseTopic + "/status"
+	topic := c.ha().BirthTopic()
 	_, err := sub.Subscribe(ctx, topic, mqtt.QoS1, func(msg *mqtt.Message) {
 		// The handler runs inline in the client's read loop, so it must
 		// not block: anything slower than a channel send stalls
