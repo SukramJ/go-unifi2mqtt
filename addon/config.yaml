@@ -13,11 +13,10 @@ url: https://github.com/SukramJ/go-unifi2mqtt
 arch:
   - amd64
   - aarch64
-  - armv7
 
 # Per-arch add-on image (HA base + bashio + run.sh) published by
 # .github/workflows/addon-image.yml. The Supervisor substitutes {arch}
-# (amd64/aarch64/armv7) and pulls <image>:<version>. This is distinct from the
+# (amd64/aarch64) and pulls <image>:<version>. This is distinct from the
 # distroless daemon image (ghcr.io/sukramj/go-unifi2mqtt), which runs the binary
 # directly and is NOT a valid add-on image (no run.sh to apply options).
 # Remove this key to build addon/Dockerfile locally instead.

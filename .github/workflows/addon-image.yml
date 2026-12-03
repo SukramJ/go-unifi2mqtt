@@ -3,7 +3,7 @@ name: "Add-on: Build and Push"
 # Builds the Home Assistant add-on image (addon/Dockerfile: HA base + bashio +
 # run.sh entrypoint) once per architecture and pushes per-arch tags to ghcr.io.
 # The add-on manifest references ghcr.io/sukramj/go-unifi2mqtt-addon-{arch};
-# the Supervisor substitutes {arch} (amd64/aarch64/armv7) and pulls it.
+# the Supervisor substitutes {arch} (amd64/aarch64) and pulls it.
 #
 # This is deliberately separate from the distroless daemon image (./Dockerfile,
 # docker-build-push.yml): that image runs the binary directly and has no run.sh
@@ -47,9 +47,6 @@ jobs:
           - arch: aarch64
             platform: linux/arm64
             base: ghcr.io/home-assistant/aarch64-base:latest
-          - arch: armv7
-            platform: linux/arm/v7
-            base: ghcr.io/home-assistant/armv7-base:latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
