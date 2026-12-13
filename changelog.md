@@ -1,3 +1,14 @@
+# Version 3.3.0 (2026-12-13)
+
+## Changed
+
+- Dependency: `sukramj.dev/go-hamqtt` 0.44.0 (was 0.42.0).
+- Dependency: `sukramj.dev/go-ha-catalog` 0.6.1 (was 0.5.0), built against Home Assistant 2026.12.2.
+- Dependency: `sukramj.dev/go-mqtt` 1.9.1 (was 1.9.0).
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.4.1 (was 0.4.0).
+- The 32-bit (armv7) add-on, container image and release archives are no longer built.
+- Built with Go 1.27.5.
+
 # Version 3.2.0 (2026-12-02)
 
 ## Changed
