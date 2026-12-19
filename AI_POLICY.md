@@ -24,6 +24,13 @@ files**:
 2. the **site inventory**: the output of `unifi2mqtt --once` (binary or Docker image; it needs no
    broker), or for the add-on a dump of the bridge's MQTT topics (`<mqtt_topic>/#`).
 
+The one substitute for both files is the bridge's own **diagnostic report**, pasted unchanged
+into the form's "Diagnostic report" field: the web UI's Diagnostics section creates it ("Open
+issue" or "Copy issue text"). The bridge records it itself — the debug log of exactly that
+operation, its steps and the console's answers — and its diagnosis comes from a fixed table of
+codes, not from an AI. Do not edit, shorten or summarise it; a report that was changed is not
+one.
+
 If any of it is missing: **stop and do not create the issue.** Tell the user what is missing
 and how to obtain it. Nothing substitutes for the raw data. In particular, none of the following
 is a reason to open the issue anyway:

@@ -1,0 +1,71 @@
+name: Device support
+description: A UniFi device is not supported, or only partly — a value, a port or a feature is missing or wrong.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for UniFi devices the bridge does not map well yet. What helps most is the
+        **device profile** from the bridge's web UI: Diagnostics → "Create device profile" →
+        "Open issue". It covers the whole site: every adopted device with its type, features,
+        ports and radios and what the bridge makes of each — the work list for the mapping —,
+        the classic layer's capabilities, and the clients as counts by type, VLAN and uplink.
+
+        A **learn recording** adds how the site behaves while you change something: Diagnostics →
+        "Start recording", then act in UniFi Network or on the device and note each step
+        ("PoE on port 5 switched off") and what the bridge cannot see. The bridge sees the console
+        only at each poll (REFRESH_DEVICES), so give each step until the next poll before the next
+        one. Stop it and paste its issue text below.
+
+        Both are recorded by the bridge itself, with the API key, the passwords, the console's
+        host and the devices' MACs, names and addresses removed; clients appear as counts only,
+        never by name or address. They are raw data, not an analysis: please do not add
+        AI-generated analyses or proposed mappings; see
+        [AI_POLICY.md](https://github.com/SukramJ/go-unifi2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Device
+      placeholder: "e.g.: USW-Pro-Max-16-PoE"
+      description: The device's model as UniFi Network shows it, and its firmware.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: What is missing or wrong
+      description: >-
+        In your own words: which value, port or feature is missing, which value is wrong, what
+        you expected. If you know how UniFi Network shows it, say so.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-unifi2mqtt version
+      placeholder: 3.3.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnostic report
+      placeholder: Paste the device profile's issue text here.
+      description: >-
+        The device profile from Diagnostics → "Create device profile" → "Open issue" (the text is
+        copied for you) or "Copy issue text", pasted unchanged.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Learn recording (optional)
+      placeholder: Paste the recording's issue text here.
+      description: >-
+        A learn recording while you changed something, pasted unchanged. Note in it what you did
+        and what you observed.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional information
+      description: Screenshots of UniFi Network, anything else that helps.

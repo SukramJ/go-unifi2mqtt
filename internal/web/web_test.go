@@ -25,7 +25,7 @@ import (
 func newServer(t *testing.T, cfg *config.Config) (h http.Handler, store *state.Store) {
 	t.Helper()
 	store = state.New(time.Now().Add(-time.Hour))
-	return New(cfg, store, slog.New(slog.DiscardHandler)).Handler(), store
+	return New(cfg, store, slog.New(slog.DiscardHandler), Diagnostics{}).Handler(), store
 }
 
 // do issues a request through the full handler chain, auth included.

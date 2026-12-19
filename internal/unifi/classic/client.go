@@ -64,6 +64,15 @@ const (
 // message instead of retried forever.
 var ErrTwoFactorRequired = errors.New("classic: the account requires 2FA, which this daemon cannot satisfy")
 
+// ErrLoginRejected reports a login endpoint that exists and refused the
+// credentials.
+var ErrLoginRejected = errors.New("classic: login rejected")
+
+// ErrNoLoginEndpoint reports that neither console layout's login
+// endpoint accepted the credentials; the joined errors say what each
+// one answered.
+var ErrNoLoginEndpoint = errors.New("classic: no login endpoint accepted the credentials")
+
 // Client talks to one console's classic API.
 //
 // Safe for concurrent use: the health and client-enrichment polls run
@@ -168,15 +177,15 @@ func (c *Client) loginLocked(ctx context.Context) error {
 			// treating 403 as "try the other layout" produces a second
 			// failure against an endpoint that was never the problem and
 			// reports *that* error instead.
-			return fmt.Errorf("classic: login rejected — check CLASSIC_USERNAME/CLASSIC_PASSWORD "+
-				"(a local admin, not a Ubiquiti SSO account): %w", err)
+			return fmt.Errorf("%w — check CLASSIC_USERNAME/CLASSIC_PASSWORD "+
+				"(a local admin, not a Ubiquiti SSO account): %w", ErrLoginRejected, err)
 		default:
 			errs = append(errs, fmt.Errorf("%s: %w", l.loginPath, err))
 		}
 	}
 
 	c.loggedIn = false
-	return fmt.Errorf("classic: no login endpoint accepted the credentials: %w", errors.Join(errs...))
+	return fmt.Errorf("%w: %w", ErrNoLoginEndpoint, errors.Join(errs...))
 }
 
 func (c *Client) attemptLogin(ctx context.Context, l layout) error {
@@ -202,7 +211,7 @@ func (c *Client) attemptLogin(ctx context.Context, l layout) error {
 	case out.Meta.Msg == err2FARequired:
 		return ErrTwoFactorRequired
 	case out.Meta.RC == "error":
-		return fmt.Errorf("classic: login rejected: %s", out.Meta.Msg)
+		return fmt.Errorf("%w: %s", ErrLoginRejected, out.Meta.Msg)
 	}
 
 	c.storeSession(resp)

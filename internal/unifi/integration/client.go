@@ -124,10 +124,7 @@ func (c *Client) Probe(ctx context.Context) (model.ControllerInfo, error) {
 		lastErr = err
 	}
 
-	return model.ControllerInfo{}, fmt.Errorf(
-		"integration: no Integration API found on this console "+
-			"(needs UniFi Network 10.5 or newer): %w", lastErr,
-	)
+	return model.ControllerInfo{}, fmt.Errorf("%w: %w", unifi.ErrNoIntegrationAPI, lastErr)
 }
 
 // Info returns the console's application version.
@@ -174,7 +171,7 @@ func (c *Client) ResolveSite(ctx context.Context, name string) (model.Site, erro
 	for _, s := range sites {
 		known = append(known, s.Internal)
 	}
-	return model.Site{}, fmt.Errorf("integration: site %q not found (this console has: %v)", name, known)
+	return model.Site{}, fmt.Errorf("integration: %w: %q (this console has: %v)", unifi.ErrSiteNotFound, name, known)
 }
 
 // Devices lists the adopted devices of a site.

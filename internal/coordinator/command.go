@@ -13,6 +13,7 @@ import (
 
 	hapub "sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
 
@@ -252,20 +253,23 @@ func (c *Coordinator) onCommand(topic, payload string, retained bool, v hapub.Se
 	select {
 	case c.commands <- cmd:
 	default:
-		c.log.Warn("coordinator.command_queue_full",
+		c.log.Warn(diag.EventCommandQueueFull,
+			slog.String("subject", cmd.subject()),
 			slog.String("topic", topic),
 			slog.String("payload", payload),
 			slog.String("note", "something is publishing commands in a loop"))
+		c.reportRefusal(topic, payload, diag.EventCommandQueueFull, "queue full")
 	}
 }
 
 // rejectCommand logs a request that cannot be carried out at warn, with
 // its topic and payload, as spec §3.3 requires of a rejected `set`.
 func (c *Coordinator) rejectCommand(topic, payload, reason string) {
-	c.log.Warn("coordinator.command_rejected",
+	c.log.Warn(diag.EventCommandRejected,
 		slog.String("topic", topic),
 		slog.String("payload", payload),
 		slog.String("reason", reason))
+	c.reportRefusal(topic, payload, diag.EventCommandRejected, reason)
 }
 
 // parseCommand turns a topic and its normalised payload into a queued
@@ -402,7 +406,10 @@ func (c *Coordinator) commandLoop(ctx context.Context) error {
 
 // execute performs one command and triggers the follow-up poll.
 func (c *Coordinator) execute(ctx context.Context, cmd command) {
+	// The subject is the target, so the command's report finds these
+	// records in the log capture.
 	log := c.log.With(
+		slog.String("subject", cmd.subject()),
 		slog.String("command", cmd.kind.String()),
 		slog.String("target", cmd.targetLabel()),
 	)
@@ -414,6 +421,7 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 			slog.String("topic", cmd.topic),
 			slog.String("payload", cmd.payload),
 			slog.String("err", err.Error()))
+		c.reportCommand(cmd, err)
 		// No state is published here on purpose. The follow-up poll
 		// below re-reads the console, so a Home Assistant switch that
 		// optimistically flipped snaps back to the truth.
@@ -464,8 +472,8 @@ func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 
 // Command dispatch errors.
 var (
-	errUnknownDevice  = errors.New("coordinator: no device with that MAC in the current poll")
-	errUnknownClient  = errors.New("coordinator: no client with that key in the current poll")
+	errUnknownDevice  = diag.TargetUnknown(errors.New("coordinator: no device with that MAC in the current poll"))
+	errUnknownClient  = diag.TargetUnknown(errors.New("coordinator: no client with that key in the current poll"))
 	errUnknownCommand = errors.New("coordinator: unknown command")
 )
 

@@ -26,9 +26,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"golang.org/x/sync/errgroup"
 
@@ -36,6 +39,7 @@ import (
 	hapub "sukramj.dev/go-hamqtt/publisher"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
+	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 	"github.com/SukramJ/go-unifi2mqtt/internal/state"
@@ -129,6 +133,12 @@ type Deps struct {
 	// Clock stamps the status objects' `ts`; nil is [time.Now]. Tests
 	// pin it so the published surface is reproducible.
 	Clock func() time.Time
+	// Reports receives the diagnostic reports of the poll loops and the
+	// commands; nil records none.
+	Reports *diagreport.Store
+	// Identifiers are the configuration's identifying values (host,
+	// broker, accounts) every report names for its public variant.
+	Identifiers []string
 }
 
 // ProjectName is `<name>/info`'s `name`: the Go project, deliberately
@@ -280,6 +290,9 @@ type Coordinator struct {
 	// clientsDiscovered records which clients' configs have been
 	// announced, for the same reason and with the same reset.
 	clientsDiscovered map[string]bool
+
+	// diag is the coordinator's part of the diagnostic reports (diag.go).
+	diag diagState
 }
 
 // New builds a Coordinator from deps.
@@ -322,6 +335,7 @@ func New(d Deps) *Coordinator {
 		reconcileTimeout:  defaultReconcileTimeout,
 		reconcileWindow:   defaultReconcileWindow,
 		clientsDiscovered: make(map[string]bool),
+		diag:              newDiagState(d.Reports, append(slices.Clone(d.Identifiers), diag.SiteIdentifiers(d.Site.ID, d.Site.Name, d.Site.Internal)...)),
 	}
 	if d.Cfg.HASSEnable {
 		c.hass = hass.New(c.DiscoveryConfig(d.Cfg.HASSBaseTopic, d.Cfg.Language))
@@ -665,7 +679,11 @@ func (c *Coordinator) loopWithNudge(
 	fn func(context.Context) error,
 ) error {
 	run := func() error {
+		done := c.pollAttempt(name)
 		err := fn(ctx)
+		if done != nil && ctx.Err() == nil {
+			done(err, diagreport.Attr{Key: "loop", Value: name}, diagreport.Attr{Key: "interval", Value: every.String()})
+		}
 		switch {
 		case err == nil:
 			if c.store != nil {
@@ -778,6 +796,7 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 		}
 	}
 
+	c.noteWLANs(wlans)
 	if c.store != nil {
 		c.store.SetWLANs(wlans)
 	}
@@ -838,6 +857,7 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 	}
 
 	c.sweepDevices(ctx, present)
+	c.noteDevices(devices)
 	if c.store != nil {
 		c.store.SetDevices(devices)
 	}
@@ -919,6 +939,7 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 					slog.String("device", d.Name), slog.String("err", err.Error()))
 				return nil
 			}
+			c.noteStats(d.MAC, stats)
 			if c.store != nil {
 				c.store.SetDeviceStats(d.MAC, stats, time.Now())
 			}

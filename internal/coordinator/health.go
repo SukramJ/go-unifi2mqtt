@@ -49,6 +49,7 @@ func (c *Coordinator) refreshHealth(ctx context.Context) error {
 	if err := c.publishHealthDiscovery(ctx); err != nil {
 		return err
 	}
+	c.noteHealth(health)
 	if c.store != nil {
 		c.store.SetHealth(health)
 	}

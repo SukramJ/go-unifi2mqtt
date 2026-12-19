@@ -211,6 +211,20 @@ site health and WLANs, all devices with live statistics and PoE draw, and
 the published clients (filterable from ten on). It is read-only: it
 answers "is the bridge doing what it should?", nothing more.
 
+## Diagnostic reports
+
+The panel's **Diagnostics** section lists a report for every start, every
+failed poll of the console, every capability the classic layer loses and
+every refused command — with the debug log of exactly that operation,
+whether or not debug logging is on, and a diagnosis with what to try.
+"Open issue" opens the bug form prefilled and copies the report; with it,
+the debug log and the site inventory are not needed. For a device with
+missing values, "Create device profile" (the whole site; clients as counts
+only) and a learn recording go into the *Device support* form. The API
+key and the passwords are never in a report; the public variant hashes the
+console's host, the site and the devices' MACs, names and addresses. The
+newest 20 reports per kind are kept in `/data/diagreports`.
+
 ## Troubleshooting
 
 **`401` on every request** — the API key is wrong or belongs to a

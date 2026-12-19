@@ -1,0 +1,72 @@
+name: Geräteunterstützung (Deutsch)
+description: Ein UniFi-Gerät wird nicht oder nur teilweise unterstützt — ein Wert, ein Port oder eine Funktion fehlt oder stimmt nicht.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dieses Formular ist für UniFi-Geräte, die die Bridge noch nicht gut abbildet. Am meisten
+        hilft der **Gerätesteckbrief** aus der Web-Oberfläche der Bridge: Diagnose →
+        „Gerätesteckbrief erstellen“ → „Issue öffnen“. Er umfasst die ganze Site: jedes
+        adoptierte Gerät mit Typ, Funktionen, Ports und Funkmodulen und was die Bridge daraus
+        macht — die Arbeitsliste für das Mapping —, die Fähigkeiten der Classic-Schicht und die
+        Clients als Anzahlen nach Typ, VLAN und Uplink.
+
+        Ein **Mitschnitt** ergänzt, wie sich die Site verhält, während Du etwas änderst: Diagnose →
+        „Mitschnitt starten“, dann in UniFi Network oder am Gerät handeln und jeden Schritt
+        notieren („PoE an Port 5 ausgeschaltet“) und was die Bridge nicht sehen kann. Die Bridge
+        sieht die Konsole nur bei jedem Abruf (REFRESH_DEVICES); warte nach jedem Schritt bis zum
+        nächsten Abruf. Beenden und seinen Issue-Text unten einfügen.
+
+        Beides zeichnet die Bridge selbst auf, ohne API-Schlüssel, Passwörter, Host der Konsole
+        und MACs, Namen und Adressen der Geräte; Clients erscheinen nur als Anzahlen, nie mit
+        Namen oder Adresse. Es sind Rohdaten, keine Analyse: bitte keine KI-generierten Analysen
+        oder Mapping-Vorschläge beifügen; siehe
+        [AI_POLICY.md](https://github.com/SukramJ/go-unifi2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Gerät
+      placeholder: "z. B.: USW-Pro-Max-16-PoE"
+      description: Das Modell des Geräts, wie UniFi Network es zeigt, und seine Firmware.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: Was fehlt oder falsch ist
+      description: >-
+        In eigenen Worten: welcher Wert, Port oder welche Funktion fehlt, welcher Wert falsch
+        ist, was Du erwartet hast. Wenn Du weißt, wie UniFi Network es zeigt, schreib es dazu.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-unifi2mqtt-Version
+      placeholder: 3.3.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnosebericht
+      placeholder: Füge hier den Issue-Text des Gerätesteckbriefs ein.
+      description: >-
+        Der Gerätesteckbrief aus Diagnose → „Gerätesteckbrief erstellen“ → „Issue öffnen“ (der
+        Text wird für Dich kopiert) oder „Issue-Text kopieren“, unverändert eingefügt.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Mitschnitt (optional)
+      placeholder: Füge hier den Issue-Text des Mitschnitts ein.
+      description: >-
+        Ein Mitschnitt, während Du etwas geändert hast, unverändert eingefügt. Notiere darin, was
+        Du getan und was Du beobachtet hast.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Weitere Angaben
+      description: Screenshots aus UniFi Network, alles Weitere, was hilft.
