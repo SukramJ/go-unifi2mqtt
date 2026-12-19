@@ -131,8 +131,13 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	var consoleVersion atomic.Value
 	consoleVersion.Store("")
 	var reports *diagreport.Store
+	// heads carries each kept report's head to `<name>/maintenance/report`
+	// once the broker is up, without holding up the operation.
+	var heads *diagreport.Heads
 	if !once {
-		reports = openReports(logger, capture, &cfgRef, func() string { v, _ := consoleVersion.Load().(string); return v })
+		heads = diagreport.NewHeads()
+		heads.Logger = logger
+		reports = openReports(logger, capture, &cfgRef, func() string { v, _ := consoleVersion.Load().(string); return v }, heads.Offer)
 	}
 	startup := beginStartup(reports)
 	defer func() { startup.Finish(err) }()
@@ -241,7 +246,7 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 		setLogLevel: hapub.LevelVarSetter(level),
 		supervised:  hapub.DetectSupervised(supervisedEnv),
 		shutdown:    cancel,
-	}, diagnostics{reports: reports, startup: startup, ids: diag.Identifiers(cfg)})
+	}, diagnostics{reports: reports, heads: heads, startup: startup, ids: diag.Identifiers(cfg)})
 }
 
 // diagnostics is what the bridge hands on of the diagnostic reports: the
@@ -249,6 +254,7 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 // configuration's identifiers.
 type diagnostics struct {
 	reports *diagreport.Store
+	heads   *diagreport.Heads
 	startup *diagreport.Recorder
 	ids     []string
 }
@@ -362,6 +368,8 @@ func bridge(
 		Shutdown:     mnt.shutdown,
 		Reports:      dg.reports,
 		Identifiers:  dg.ids,
+		Heads:        dg.heads,
+		SiteDevice:   web.SiteID(site),
 	})
 	// The Last Will is part of CONNECT, so the client needs it before it
 	// exists — and the will is the discovery runtime's own statement, so
@@ -819,7 +827,7 @@ func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecy
 // openReports opens the diagnostic report store in diag.Dir; a directory
 // that cannot be created is no reason not to run: the reports then stay in
 // memory.
-func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], consoleVersion func() string) *diagreport.Store {
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], consoleVersion func() string, onReport func(diagreport.Summary)) *diagreport.Store {
 	opts := diagreport.Options{
 		Dir:         diag.Dir(os.Getenv),
 		Bridge:      diag.Bridge(),
@@ -828,6 +836,7 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Classifiers: []diagreport.Classifier{diag.Classify},
 		Describe:    diag.Describe,
 		Environment: diag.Environment(cfg.Load, consoleVersion),
+		OnReport:    onReport,
 		Logger:      logger,
 	}
 	reports, err := diagreport.Open(opts)

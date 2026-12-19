@@ -18,6 +18,8 @@ import (
 	hapub "sukramj.dev/go-hamqtt/publisher"
 	mqtt "sukramj.dev/go-mqtt"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
+
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
@@ -1390,5 +1392,45 @@ func TestMaintenanceReachesTheDaemon(t *testing.T) {
 				t.Errorf("supervised=%v latch=%v: the daemon ignored restart", supervised, tc.latch)
 			}
 		}
+	}
+}
+
+// TestMaintenanceReportCutsTheSiteProfile: `maintenance/set/report` cuts
+// the site's device profile with the trigger mqtt, whatever the payload
+// names, under Run's context rather than the handler's.
+func TestMaintenanceReportCutsTheSiteProfile(t *testing.T) {
+	reports, err := diagreport.Open(diagreport.Options{Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := New(Deps{
+		Cfg:        testConfig(),
+		Site:       testSite(),
+		Source:     newFakeSource(),
+		MQTT:       &fakeBroker{},
+		Logger:     slog.New(slog.DiscardHandler),
+		Reports:    reports,
+		SiteDevice: "default",
+	})
+	t.Cleanup(c.Close)
+	sub := &fakeSubscriber{}
+	c.SetSubscriber(sub)
+	if err := c.subscribeCommands(t.Context()); err != nil {
+		t.Fatalf("subscribeCommands: %v", err)
+	}
+	c.runCtx.Store(t.Context())
+	sub.mu.Lock()
+	handlers, filters := slices.Clone(sub.handlers), slices.Clone(sub.filters)
+	sub.mu.Unlock()
+	for i, f := range filters {
+		if hapub.MatchFilter(f, "unifi/maintenance/set/report") {
+			handlers[i](&mqtt.Message{Topic: "unifi/maintenance/set/report", Payload: []byte("anything")})
+		}
+	}
+	c.router.WaitIdle()
+	c.deviceReports.Wait()
+	list := reports.List(diagreport.KindDevice)
+	if len(list) != 1 || list[0].Subject != "default" || list[0].Trigger != "mqtt" {
+		t.Fatalf("device reports = %+v", list)
 	}
 }

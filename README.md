@@ -260,6 +260,8 @@ On by default (`MQTT_MAINTENANCE: false` turns them off), per spec §7:
 unifi/maintenance/set/loglevel   ← error | warn | info | debug   (not persisted)
 unifi/maintenance/set/restart    ← any                            (graceful stop, exit 0)
 unifi/maintenance/stats          {"rss":…,"heapUsed":…,"cpu":…,"uptime":…,"ts":…}  every MQTT_STATS_INTERVAL s (0 = off)
+unifi/maintenance/set/report     ← any                            (device profile report of the site, in the background)
+unifi/maintenance/report         {"id":…,"kind":…,"outcome":…,"code":…,"responsibility":…,"summary":…}  retained head of the newest diagnostic report
 ```
 
 `restart` exits cleanly and relies on something starting the daemon
