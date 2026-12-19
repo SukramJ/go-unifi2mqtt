@@ -20,6 +20,7 @@ import (
 	"log/slog"
 
 	"github.com/SukramJ/go-bridgeui"
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/state"
@@ -45,10 +46,18 @@ var layout = bridgeui.Layout{
 	},
 }
 
+// Diagnostics is the dashboard's diagnostics section: the reports it
+// lists (nil hides the section) and the device actions on the site (nil
+// hides them).
+type Diagnostics struct {
+	Reports    *diagreport.Store
+	Onboarding bridgeui.Onboarding
+}
+
 // New builds the dashboard over the store. It does not bind a socket —
 // call Run on the result. app is the daemon's configuration, shown
 // sanitised under System.
-func New(app *config.Config, store *state.Store, logger *slog.Logger) *bridgeui.Server {
+func New(app *config.Config, store *state.Store, logger *slog.Logger, diag Diagnostics) *bridgeui.Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -69,6 +78,8 @@ func New(app *config.Config, store *state.Store, logger *slog.Logger) *bridgeui.
 		Language:     app.Language,
 		Layout:       layout,
 		Translations: tr,
+		Reports:      diag.Reports,
+		Onboarding:   diag.Onboarding,
 		// /api/health stays a liveness probe: a restart would not fix an
 		// unreachable console, so failing it would only produce a crash
 		// loop.

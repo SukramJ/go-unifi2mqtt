@@ -750,3 +750,30 @@ func (d *Discovery) configTopic(p Platform, nodeID, objectID string) string {
 func (d *Discovery) stateTopic(mac model.MAC, suffix string) string {
 	return d.topics.DeviceTopic(mac, suffix)
 }
+
+// EntityInfo describes one entity the discovery builder renders, for the
+// diagnostic reports' device profile: its platform, key, device class
+// and category.
+type EntityInfo struct {
+	Platform    Platform
+	Key         string
+	DeviceClass string
+	Category    string
+}
+
+func entityInfos(specs []spec) []EntityInfo {
+	out := make([]EntityInfo, 0, len(specs))
+	for i := range specs {
+		out = append(out, EntityInfo{Platform: specs[i].platform, Key: specs[i].key, DeviceClass: specs[i].deviceClass, Category: specs[i].category})
+	}
+	return out
+}
+
+// DeviceEntities are the entities every device gets ([Discovery.Device]).
+func DeviceEntities() []EntityInfo { return entityInfos(deviceSpecs()) }
+
+// PortEntities are the entities a port gets.
+func PortEntities(p *model.Port) []EntityInfo { return entityInfos(portSpecs(p)) }
+
+// RadioEntities are the entities a radio gets.
+func RadioEntities(r *model.Radio) []EntityInfo { return entityInfos(radioSpecs(r)) }

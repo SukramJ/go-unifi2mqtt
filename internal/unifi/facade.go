@@ -85,7 +85,13 @@ type Facade struct {
 	// degraded records capabilities switched off after a failure, so a
 	// broken classic layer stops being retried on every single poll.
 	degraded map[Capability]bool
+	// observe hears every switch of a capability; nil hears nothing.
+	observe func(Capability, error)
 }
+
+// CapLogin names the classic layer's login to [FacadeConfig.Observe]; it
+// is no capability of its own, the login gates all of them.
+const CapLogin Capability = "login"
 
 // FacadeConfig configures a [Facade].
 type FacadeConfig struct {
@@ -98,6 +104,12 @@ type FacadeConfig struct {
 	SiteRef string
 	// Logger receives diagnostics; nil uses slog.Default().
 	Logger *slog.Logger
+	// Observe, when set, hears the classic layer's switches for the
+	// diagnostic reports: a capability degrading with the error that
+	// switched it off, one restored with nil, and the login at
+	// [Facade.StartClassic] as [CapLogin] with its outcome. It is called
+	// synchronously, outside the facade's lock.
+	Observe func(c Capability, err error)
 }
 
 // NewFacade builds a Facade.
@@ -112,6 +124,7 @@ func NewFacade(cfg FacadeConfig) *Facade {
 		siteRef:     cfg.SiteRef,
 		log:         log,
 		degraded:    make(map[Capability]bool),
+		observe:     cfg.Observe,
 	}
 }
 
@@ -131,6 +144,14 @@ func (f *Facade) Has(c Capability) bool {
 
 // degrade switches a capability off after a failure and logs it once.
 func (f *Facade) degrade(c Capability, err error) {
+	if f.switchOff(c, err) && f.observe != nil {
+		f.observe(c, err)
+	}
+}
+
+// switchOff switches a capability off and logs it the first time; it
+// reports whether the capability was on.
+func (f *Facade) switchOff(c Capability, err error) bool {
 	f.mu.Lock()
 	already := f.degraded[c]
 	f.degraded[c] = true
@@ -142,6 +163,7 @@ func (f *Facade) degrade(c Capability, err error) {
 			slog.String("err", err.Error()),
 			slog.String("note", "the official API path continues unaffected"))
 	}
+	return !already
 }
 
 // restore switches a capability back on after a success.
@@ -153,6 +175,9 @@ func (f *Facade) restore(c Capability) {
 
 	if was {
 		f.log.Info("unifi.capability_restored", slog.String("capability", string(c)))
+		if f.observe != nil {
+			f.observe(c, nil)
+		}
 	}
 }
 
@@ -346,14 +371,22 @@ func (f *Facade) StartClassic(ctx context.Context) bool {
 		f.log.Warn("unifi.classic_login_failed",
 			slog.String("err", err.Error()),
 			slog.String("note", "site health, per-client SSID/signal and PoE wattage stay unavailable"))
+		// One switch for the observer, not six: the login is the one
+		// cause of all of them.
 		for _, c := range []Capability{
 			CapHealth, CapClientDetails, CapPortPower,
 			CapClientBlock, CapDeviceLocate, CapWLANToggle,
 		} {
-			f.degrade(c, err)
+			f.switchOff(c, err)
+		}
+		if f.observe != nil {
+			f.observe(CapLogin, err)
 		}
 		return false
 	}
 	f.log.Info("unifi.classic_enabled")
+	if f.observe != nil {
+		f.observe(CapLogin, nil)
+	}
 	return true
 }

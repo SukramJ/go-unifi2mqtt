@@ -75,6 +75,9 @@ export UNIFI_MQTT_STATS_INTERVAL="$(bashio::config 'mqtt_stats_interval')"
 # so the daemon refuses the MQTT restart at warn. Restart the add-on from
 # Home Assistant instead.
 export UNIFI_SUPERVISED=0
+# The diagnostic reports (web UI → Diagnostics) live on the add-on's /data
+# volume, so they survive a restart.
+export UNIFI_DATA_DIR="/data"
 
 # --- Home Assistant discovery ---
 export UNIFI_HASS_ENABLE="$(bashio::config 'hass_enable')"

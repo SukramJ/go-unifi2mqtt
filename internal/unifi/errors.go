@@ -37,7 +37,27 @@ var (
 	// capability can also disappear at runtime when the classic login
 	// starts failing.
 	ErrCapabilityUnavailable = errors.New("unifi: capability unavailable")
+
+	// ErrNoIntegrationAPI reports a console on which no known path prefix
+	// answers the Integration API's /v1/info: UniFi Network older than
+	// 10.5, or HOST not pointing at a UniFi console.
+	ErrNoIntegrationAPI = errors.New("integration: no Integration API found on this console (needs UniFi Network 10.5 or newer)")
+
+	// ErrSiteNotFound reports a SITE that names none of the console's
+	// sites.
+	ErrSiteNotFound = errors.New("site not found")
 )
+
+// DecodeError is a 2xx response whose body did not decode. Its text is
+// the decoder's own; it exists so a caller can tell an answer the daemon
+// cannot read from a network failure.
+type DecodeError struct{ Err error }
+
+// Error implements the error interface.
+func (e *DecodeError) Error() string { return e.Err.Error() }
+
+// Unwrap returns the decoder's error.
+func (e *DecodeError) Unwrap() error { return e.Err }
 
 // APIError is a non-2xx response from the console.
 //

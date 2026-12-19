@@ -32,9 +32,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"golang.org/x/sync/errgroup"
 
 	hapub "sukramj.dev/go-hamqtt/publisher"
@@ -42,6 +44,7 @@ import (
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/coordinator"
+	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 	"github.com/SukramJ/go-unifi2mqtt/internal/state"
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
@@ -82,13 +85,21 @@ func main() {
 	}
 
 	// One level for the whole process, so DEBUG and the maintenance
-	// topic's `loglevel` move the same handler.
+	// topic's `loglevel` move the same handler. It governs the console
+	// only: the capture keeps every debug record for the diagnostic
+	// reports, whatever the level. The redactor masks attributes keyed
+	// like secrets and every known secret value (the API key, the
+	// passwords) — on the console and in the reports alike.
 	level := new(slog.LevelVar)
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	redactor := diagreport.NewRedactor()
+	redactor.AddSecretKey(diag.SecretKeys...)
+	console := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(redactor)})
+	capture := diagreport.NewCapture(console, diagreport.CaptureOptions{Redactor: redactor})
+	logger := slog.New(capture)
 	slog.SetDefault(logger)
 	logger.Info("unifi2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, *once, logger, level); fatalErr(err) {
+	if err := run(*configPath, *once, logger, level, capture); fatalErr(err) {
 		logger.Error("unifi2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -111,7 +122,21 @@ const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 
 // run is the testable entry point: a non-nil error on any startup or
 // runtime failure, nil on clean shutdown.
-func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar) error {
+//
+// A daemon run (not --once) keeps diagnostic reports: one for the start,
+// whose steps are the config, the console, the site and the broker, and
+// those the coordinator and the classic layer cut later.
+func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+	var cfgRef atomic.Pointer[config.Config]
+	var consoleVersion atomic.Value
+	consoleVersion.Store("")
+	var reports *diagreport.Store
+	if !once {
+		reports = openReports(logger, capture, &cfgRef, func() string { v, _ := consoleVersion.Load().(string); return v })
+	}
+	startup := beginStartup(reports)
+	defer func() { startup.Finish(err) }()
+
 	// A --once run never opens a broker connection, so demanding
 	// MQTT_SERVER would only push operators towards a placeholder that
 	// later gets forgotten in a real config.
@@ -119,10 +144,15 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	if once {
 		opts = append(opts, config.WithoutMQTT())
 	}
+	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger, opts...)
+	step.End(err)
 	if err != nil {
 		return err
 	}
+	cfgRef.Store(cfg)
+	capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+	startup.Identify("config", diag.Identifiers(cfg)...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -134,7 +164,10 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	// handshake failure on every reconnect.
 	var mqttTLS *tls.Config
 	if !once {
-		if mqttTLS, err = mqttTLSConfig(cfg); err != nil {
+		step = startup.Step(diag.StepMQTTTLS)
+		mqttTLS, err = mqttTLSConfig(cfg)
+		step.End(err)
+		if err != nil {
 			return err
 		}
 	}
@@ -148,14 +181,47 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	ctx, cancel := context.WithCancel(sigCtx)
 	defer cancel()
 
-	client, site, info, err := connect(ctx, cfg, logger)
+	// The console's records name it, so its reports find them.
+	consoleLog := logger.With(slog.String("subject", diag.Subject))
+	client, site, info, err := connect(ctx, cfg, consoleLog, startup)
 	if err != nil {
 		return err
+	}
+	consoleVersion.Store(info.ApplicationVersion)
+	startup.Identify("site", diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
+	if untested, verified := versionUntested(info.ApplicationVersion); untested {
+		startup.Finding(diagreport.Finding{
+			Check: diag.CheckVersion, Result: diagreport.FindingWarn,
+			Detail: "UniFi Network " + info.ApplicationVersion + " is older than " + verified + ", the version this bridge is verified against",
+		})
+	} else {
+		startup.Finding(diagreport.Finding{Check: diag.CheckVersion, Result: diagreport.FindingOK})
 	}
 
 	// The facade combines the official client with the optional classic
 	// one, so nothing below needs to know which surface answers a call.
-	facade, err := buildFacade(ctx, cfg, client, site, logger)
+	// Its switches become the classic layer's connection reports, and its
+	// login the start report's finding.
+	classicAttempts := &diag.Attempts{Store: reports, FailAfter: 1}
+	ids := append(diag.Identifiers(cfg), diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
+	observe := func(c unifi.Capability, cerr error) {
+		step := string(c)
+		if c == unifi.CapLogin {
+			step = diag.StepClassicLogin
+			finding := diagreport.Finding{Check: diag.CheckClassic, Result: diagreport.FindingOK}
+			if cerr != nil {
+				finding = diagreport.Finding{
+					Check: diag.CheckClassic, Result: diagreport.FindingWarn, Detail: cerr.Error(),
+					Attrs: []diagreport.Attr{{Key: "code", Value: string(diag.ClassicCode(cerr))}},
+				}
+			}
+			startup.Finding(finding)
+		}
+		if reports != nil {
+			classicAttempts.Attempt(diag.Attempt{Subject: diag.ClassicSubject, Step: step, Quiet: true, Identifiers: ids})(cerr)
+		}
+	}
+	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe)
 	if err != nil {
 		return err
 	}
@@ -165,14 +231,35 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	}
 	// Refused before anything is published: a site spelled like a
 	// reserved item would share a level with `bridge` or a function.
-	if err := coordinator.CheckTopics(cfg.MQTTTopic, site); err != nil {
+	step = startup.Step(diag.StepTopics)
+	err = coordinator.CheckTopics(cfg.MQTTTopic, site)
+	step.End(err)
+	if err != nil {
 		return err
 	}
 	return bridge(ctx, cfg, mqttTLS, facade, facade, site, info, logger, maintenance{
 		setLogLevel: hapub.LevelVarSetter(level),
 		supervised:  hapub.DetectSupervised(supervisedEnv),
 		shutdown:    cancel,
-	})
+	}, diagnostics{reports: reports, startup: startup, ids: diag.Identifiers(cfg)})
+}
+
+// diagnostics is what the bridge hands on of the diagnostic reports: the
+// store, the start report it finishes once the broker answers, and the
+// configuration's identifiers.
+type diagnostics struct {
+	reports *diagreport.Store
+	startup *diagreport.Recorder
+	ids     []string
+}
+
+// beginStartup opens the start report; without a store (--once) it is
+// nil, and a nil recorder records nothing.
+func beginStartup(reports *diagreport.Store) *diagreport.Recorder {
+	if reports == nil {
+		return nil
+	}
+	return reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 }
 
 // maintenance is what the mqtt-smarthome maintenance topics act on: the
@@ -190,6 +277,7 @@ func connect(
 	ctx context.Context,
 	cfg *config.Config,
 	logger *slog.Logger,
+	startup *diagreport.Recorder,
 ) (*integration.Client, model.Site, model.ControllerInfo, error) {
 	tr, err := unifi.NewTransport(unifi.TransportConfig{
 		BaseURL:   cfg.BaseURL(),
@@ -209,7 +297,9 @@ func connect(
 		Logger:    logger,
 	})
 
+	step := startup.Step(diag.StepConsole)
 	info, err := client.Probe(ctx)
+	step.End(err)
 	if err != nil {
 		return nil, model.Site{}, model.ControllerInfo{}, fmt.Errorf("unifi2mqtt: connect to %s: %w", cfg.BaseURL(), err)
 	}
@@ -218,7 +308,9 @@ func connect(
 		slog.String("application_version", info.ApplicationVersion))
 	warnOldVersion(info.ApplicationVersion, logger)
 
+	step = startup.Step(diag.StepSite)
 	site, err := client.ResolveSite(ctx, cfg.Site)
+	step.End(err)
 	if err != nil {
 		return nil, model.Site{}, model.ControllerInfo{}, err
 	}
@@ -243,6 +335,7 @@ func bridge(
 	info model.ControllerInfo,
 	logger *slog.Logger,
 	mnt maintenance,
+	dg diagnostics,
 ) error {
 	// The coordinator owns the topic layout, so it also decides where
 	// availability lives — main only needs the string to build the will.
@@ -267,6 +360,8 @@ func bridge(
 		SetLogLevel:  mnt.setLogLevel,
 		Supervised:   mnt.supervised,
 		Shutdown:     mnt.shutdown,
+		Reports:      dg.reports,
+		Identifiers:  dg.ids,
 	})
 	// The Last Will is part of CONNECT, so the client needs it before it
 	// exists — and the will is the discovery runtime's own statement, so
@@ -341,9 +436,15 @@ func bridge(
 	// go-mqtt v1.4.0 extracted that retry out of the bridges that had
 	// each written it; the zero RetryConfig is 1s growing to 30s and
 	// keeps trying until ctx is done, which is what a daemon wants.
-	if err := mqtt.ConnectWithRetry(ctx, lifecycle, mqtt.RetryConfig{Logger: logger}); err != nil {
+	step := dg.startup.Step(diag.StepMQTT)
+	err = mqtt.ConnectWithRetry(ctx, lifecycle, mqtt.RetryConfig{Logger: logger})
+	step.End(err)
+	if err != nil {
 		return fmt.Errorf("unifi2mqtt: mqtt start: %w", err)
 	}
+	// The start is done once the broker answers; the coordinator's polls
+	// report on their own.
+	dg.startup.Finish(nil)
 	logger.Info("unifi2mqtt.mqtt_connected",
 		slog.String("broker", cfg.MQTTBrokerURL()),
 		slog.String("client_id", cfg.ClientID()),
@@ -361,7 +462,11 @@ func bridge(
 	// Run the bridge and the web server together: either returning — a
 	// fatal coordinator error or a failed bind — cancels the other
 	// through the shared context.
-	srv := web.New(cfg, store, logger)
+	wd := web.Diagnostics{Reports: dg.reports}
+	if dg.reports != nil {
+		wd.Onboarding = c.Onboarding(web.SiteID(site))
+	}
+	srv := web.New(cfg, store, logger, wd)
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.Run(gctx) })
@@ -401,6 +506,7 @@ func buildFacade(
 	client *integration.Client,
 	site model.Site,
 	logger *slog.Logger,
+	observe func(unifi.Capability, error),
 ) (*unifi.Facade, error) {
 	var classicClient *classic.Client
 	if cfg.ClassicEnable {
@@ -433,6 +539,7 @@ func buildFacade(
 		// reference ("default"), not the Integration API's UUID.
 		SiteRef: site.Internal,
 		Logger:  logger,
+		Observe: observe,
 	}
 	if classicClient != nil {
 		facadeCfg.Classic = classicClient
@@ -577,18 +684,28 @@ func printClients(clients []model.Client, networks []model.Network, cfg *config.
 // console may work fine, it is simply untested, and refusing to start
 // would be a worse answer than saying so.
 func warnOldVersion(v string, logger *slog.Logger) {
-	major, minor, ok := parseMajorMinor(v)
-	if !ok {
+	if _, _, ok := parseMajorMinor(v); !ok {
 		logger.Debug("unifi2mqtt.version_unparsed", slog.String("application_version", v))
 		return
 	}
-	if major > minAppMajor || (major == minAppMajor && minor >= minAppMinor) {
+	if untested, _ := versionUntested(v); !untested {
 		return
 	}
 	logger.Warn("unifi2mqtt.console_version_untested",
 		slog.String("application_version", v),
 		slog.String("verified_against", fmt.Sprintf("%d.%d+", minAppMajor, minAppMinor)),
 		slog.String("note", "the Integration API may still work; report anything that does not"))
+}
+
+// versionUntested reports whether v parses and is older than the
+// verified floor, and names the floor.
+func versionUntested(v string) (untested bool, verified string) {
+	verified = fmt.Sprintf("%d.%d", minAppMajor, minAppMinor)
+	major, minor, ok := parseMajorMinor(v)
+	if !ok {
+		return false, verified
+	}
+	return major < minAppMajor || (major == minAppMajor && minor < minAppMinor), verified
 }
 
 func parseMajorMinor(v string) (major, minor int, ok bool) {
@@ -697,4 +814,51 @@ func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecy
 	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)
 	lc.OnConnect(func(context.Context) { breaker.Reset() })
 	return lc
+}
+
+// openReports opens the diagnostic report store in diag.Dir; a directory
+// that cannot be created is no reason not to run: the reports then stay in
+// memory.
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], consoleVersion func() string) *diagreport.Store {
+	opts := diagreport.Options{
+		Dir:         diag.Dir(os.Getenv),
+		Bridge:      diag.Bridge(),
+		Capture:     capture,
+		Catalog:     diag.Catalog(),
+		Classifiers: []diagreport.Classifier{diag.Classify},
+		Describe:    diag.Describe,
+		Environment: diag.Environment(cfg.Load, consoleVersion),
+		Logger:      logger,
+	}
+	reports, err := diagreport.Open(opts)
+	if err == nil {
+		return reports
+	}
+	logger.Warn("diagreport.open", slog.String("err", err.Error()),
+		slog.String("note", "diagnostic reports are kept in memory only"))
+	opts.Dir = ""
+	reports, err = diagreport.Open(opts)
+	if err != nil {
+		// Open fails only on its directory; without one it cannot.
+		panic("diagreport: " + err.Error())
+	}
+	return reports
+}
+
+// redactAttr masks a log attribute keyed like a secret and every known
+// secret value in a string attribute, for the console.
+func redactAttr(r *diagreport.Redactor) func([]string, slog.Attr) slog.Attr {
+	return func(_ []string, a slog.Attr) slog.Attr {
+		if r.SecretKey(a.Key) {
+			return slog.String(a.Key, diagreport.Redacted)
+		}
+		if a.Value.Kind() == slog.KindString {
+			if s := a.Value.String(); s != "" {
+				if red := r.Text(s); red != s {
+					return slog.String(a.Key, red)
+				}
+			}
+		}
+		return a
+	}
 }

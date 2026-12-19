@@ -336,6 +336,59 @@ Home Assistant add-on it is the sidebar panel.
 It binds to `127.0.0.1:8080` by default. Set `WEB_USER` and
 `WEB_PASSWORD` before binding it anywhere else.
 
+## Diagnostic reports
+
+Every start, every failed poll of the console (the device poll's first
+outcome too), every switch of the classic layer that takes a capability
+down, and every refused or failed command leaves a **diagnostic report**:
+the steps with their typed errors (the console's HTTP status and error
+identifier, the broker's reason code), and the debug log of exactly that
+operation — whatever `DEBUG` is set to. A fixed table of codes reads it
+into a diagnosis with who acts and what to try. The web UI lists the
+reports under **Diagnostics**; "Open issue" opens the bug form prefilled
+and copies the report for pasting. No variant carries the API key or a
+password — they are masked on the console log too; the public one also
+hashes the console's host, the site and the devices' MACs, names and
+addresses.
+
+For a device with missing or wrong values, **Create device profile**
+covers the whole site: every adopted device with its type, features,
+ports, radios and statistics and what the bridge makes of each (curated,
+generic for a type the bridge does not know, skipped for a device the
+console marks unsupported, unknown for a feature it does not interpret),
+the classic layer's capabilities, and the clients **as counts only** — by
+type, guest state, VLAN and uplink device, published or filtered; no
+client's name, MAC or address. A **learn recording** captures every value
+that changes at the polls while you act, with your notes. It only
+listens, so it sees a change at the next device poll. Both go into the
+*Device support* issue form.
+
+The newest 20 reports per kind are kept in `$UNIFI_DATA_DIR/diagreports`
+(the add-on: `/data/diagreports`), else
+`$XDG_STATE_HOME/unifi2mqtt/diagreports` or
+`~/.local/state/unifi2mqtt/diagreports`; without a writable directory
+they stay in memory. In a container, mount a volume and set
+`UNIFI_DATA_DIR`. `--once` keeps no reports.
+
+| Code | Who acts | Meaning |
+| --- | --- | --- |
+| `console-unreachable` | network | the console did not answer |
+| `console-tls` | you | the console's certificate was refused (`CA_FILE`, `VERIFY_TLS`) |
+| `api-key-refused` | you | the console answered 401 to `API_KEY` |
+| `capability-forbidden` | you | 403: the key's admin lacks the permission |
+| `integration-api-missing` | you | no Integration API: UniFi Network older than 10.5, or `HOST` is no console |
+| `site-not-found`, `site-reserved` | you | `SITE` names no site, or one whose reference is a reserved topic level |
+| `rate-limited` | you | the console keeps answering 429 |
+| `console-server-error` | console | the console answered with a 5xx |
+| `console-bad-response` | bridge | the console's answer could not be used |
+| `console-version-untested` | you | UniFi Network is older than the verified 10.5 (the start succeeds) |
+| `classic-login-failed`, `classic-2fa-required` | you | the classic layer could not log in |
+| `capability-unavailable` | you | a command needs the classic layer, which is off or degraded |
+| `command-target-unknown` | you | a command names a device or client not in the last poll |
+| `command-refused` | console | the console refused a command (its answer is in the report) |
+| `command-queue-full` | you | too many commands at once |
+| `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |
+
 ## Security notes
 
 - With controls off, a **read-only** UniFi admin is enough for the API
