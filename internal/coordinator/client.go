@@ -68,6 +68,7 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 
 	filter := newClientFilter(&c.cfg.Clients, networks, c.log)
 	kept := filter.Apply(clients)
+	c.noteClients(clients, len(kept))
 
 	now := time.Now()
 	present := make(map[string]bool, len(kept))

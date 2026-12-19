@@ -26,9 +26,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/SukramJ/go-bridgeui"
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"golang.org/x/sync/errgroup"
 
@@ -36,6 +40,7 @@ import (
 	hapub "sukramj.dev/go-hamqtt/publisher"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
+	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 	"github.com/SukramJ/go-unifi2mqtt/internal/state"
@@ -129,6 +134,19 @@ type Deps struct {
 	// Clock stamps the status objects' `ts`; nil is [time.Now]. Tests
 	// pin it so the published surface is reproducible.
 	Clock func() time.Time
+	// Reports receives the diagnostic reports of the poll loops and the
+	// commands; nil records none.
+	Reports *diagreport.Store
+	// Identifiers are the configuration's identifying values (host,
+	// broker, accounts) every report names for its public variant.
+	Identifiers []string
+	// Heads carries each kept report's head to `<name>/maintenance/report`;
+	// nil publishes none.
+	Heads *diagreport.Heads
+	// SiteDevice is the dashboard's device ID of the site. The daemon
+	// serves one site, so `<name>/maintenance/set/report` cuts its device
+	// profile whatever the payload names. Needs Reports.
+	SiteDevice string
 }
 
 // ProjectName is `<name>/info`'s `name`: the Go project, deliberately
@@ -280,6 +298,17 @@ type Coordinator struct {
 	// clientsDiscovered records which clients' configs have been
 	// announced, for the same reason and with the same reset.
 	clientsDiscovered map[string]bool
+
+	// diag is the coordinator's part of the diagnostic reports (diag.go).
+	diag diagState
+
+	// deviceReports runs `maintenance/set/report`; nil without Reports.
+	deviceReports *bridgeui.DeviceReports
+	siteDevice    string
+	heads         *diagreport.Heads
+	// runCtx is Run's context, under which a requested device report runs:
+	// the command handler's own ends when it returns.
+	runCtx atomic.Value
 }
 
 // New builds a Coordinator from deps.
@@ -322,6 +351,7 @@ func New(d Deps) *Coordinator {
 		reconcileTimeout:  defaultReconcileTimeout,
 		reconcileWindow:   defaultReconcileWindow,
 		clientsDiscovered: make(map[string]bool),
+		diag:              newDiagState(d.Reports, append(slices.Clone(d.Identifiers), diag.SiteIdentifiers(d.Site.ID, d.Site.Name, d.Site.Internal)...)),
 	}
 	if d.Cfg.HASSEnable {
 		c.hass = hass.New(c.DiscoveryConfig(d.Cfg.HASSBaseTopic, d.Cfg.Language))
@@ -341,6 +371,13 @@ func New(d Deps) *Coordinator {
 	// it is operational until the first device poll says so.
 	c.upstream.Store(discovery.ConnectedBroker)
 
+	var commands map[string]hapub.MaintenanceHandler
+	if d.Reports != nil {
+		c.siteDevice = d.SiteDevice
+		c.deviceReports = &bridgeui.DeviceReports{Store: d.Reports, Onboarding: c.Onboarding(d.SiteDevice), Logger: log}
+		commands = map[string]hapub.MaintenanceHandler{"report": c.reportMaintenance}
+	}
+	c.heads = d.Heads
 	c.instance = hapub.NewInstance(tr, hapub.InstanceConfig{
 		Layout:  hass.NewLayout(c),
 		Name:    ProjectName,
@@ -360,9 +397,19 @@ func New(d Deps) *Coordinator {
 		Shutdown:            d.Shutdown,
 		RestartLatch:        d.RestartLatch,
 		StatsInterval:       hapub.StatsInterval(d.Cfg.MQTTStatsInterval),
+		Commands:            commands,
 		Logger:              log,
 	})
 	return c
+}
+
+// reportMaintenance is `<name>/maintenance/set/report`: the site's device
+// profile, cut in the background under Run's context, one at a time.
+func (c *Coordinator) reportMaintenance(context.Context, hapub.SetValue) {
+	if ctx, ok := c.runCtx.Load().(context.Context); ok {
+		//nolint:contextcheck // Run's context on purpose: the handler's ends when it returns, the report runs on.
+		c.deviceReports.Request(ctx, c.siteDevice)
+	}
 }
 
 // ha is the current discovery runtime. See [Coordinator.newRuntime] for
@@ -575,6 +622,7 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	}
 
 	g, gctx := errgroup.WithContext(ctx)
+	c.runCtx.Store(gctx)
 
 	g.Go(func() error { return c.rediscoverLoop(gctx) })
 	g.Go(func() error { return c.reconcileOrphans(gctx) })
@@ -593,6 +641,14 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		_ = c.instance.RunStats(gctx)
 		return nil
 	})
+	if c.heads != nil && c.instance.Maintenance() {
+		g.Go(func() error {
+			_ = c.heads.Run(gctx, func(pctx context.Context, body []byte) error {
+				return c.instance.PublishMaintenance(pctx, body, "report")
+			})
+			return nil
+		})
+	}
 	g.Go(func() error {
 		return c.loopWithNudge(gctx, "devices", c.cfg.RefreshDevicesDuration(),
 			c.nudgeDevices, c.refreshDevices)
@@ -665,7 +721,11 @@ func (c *Coordinator) loopWithNudge(
 	fn func(context.Context) error,
 ) error {
 	run := func() error {
+		done := c.pollAttempt(name)
 		err := fn(ctx)
+		if done != nil && ctx.Err() == nil {
+			done(err, diagreport.Attr{Key: "loop", Value: name}, diagreport.Attr{Key: "interval", Value: every.String()})
+		}
 		switch {
 		case err == nil:
 			if c.store != nil {
@@ -778,6 +838,7 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 		}
 	}
 
+	c.noteWLANs(wlans)
 	if c.store != nil {
 		c.store.SetWLANs(wlans)
 	}
@@ -838,6 +899,7 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 	}
 
 	c.sweepDevices(ctx, present)
+	c.noteDevices(devices)
 	if c.store != nil {
 		c.store.SetDevices(devices)
 	}
@@ -919,6 +981,7 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 					slog.String("device", d.Name), slog.String("err", err.Error()))
 				return nil
 			}
+			c.noteStats(d.MAC, stats)
 			if c.store != nil {
 				c.store.SetDeviceStats(d.MAC, stats, time.Now())
 			}

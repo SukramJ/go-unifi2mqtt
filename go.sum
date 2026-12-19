@@ -1,5 +1,5 @@
-github.com/SukramJ/go-bridgeui v0.4.1 h1:hZuXKnhzOFdenM2oTTyxuHBcEM9qELDz20qoWMbV/bc=
-github.com/SukramJ/go-bridgeui v0.4.1/go.mod h1:bz2sZBs7mannDbTXXcvbgkQVDbn2JsVfRIGVNLP4qCE=
+github.com/SukramJ/go-bridgeui v0.6.0 h1:0AVLjqkNWqjs34LjiJFad0VmLNK4hSAz60KzGIwn2D0=
+github.com/SukramJ/go-bridgeui v0.6.0/go.mod h1:bz2sZBs7mannDbTXXcvbgkQVDbn2JsVfRIGVNLP4qCE=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
@@ -8,7 +8,7 @@ gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=
 gopkg.in/yaml.v3 v3.0.1/go.mod h1:K4uyk7z7BCEPqu6E+C64Yfv1cQ7kz7rIZviUmN+EgEM=
 sukramj.dev/go-ha-catalog v0.6.1 h1:pEdMgbkVcf8AkZzkYNnrvw4qnr2OuRquBBxsg+Zhaio=
 sukramj.dev/go-ha-catalog v0.6.1/go.mod h1:o4qBxSX9hXftwIv9Jmf0GTbJDM3ELoycRs+OoOzvcPM=
-sukramj.dev/go-hamqtt v0.44.0 h1:Bv81egN/4BgLcINHvmS5G6S6DNqWvPmtVcxlYrq9au8=
-sukramj.dev/go-hamqtt v0.44.0/go.mod h1:paoS20q9cXq3hC9x/ygofkyDYLu6ByNk2kJeYBT8a5w=
+sukramj.dev/go-hamqtt v0.45.0 h1:UYwJwNFNjnROEW/MV8QcTcTRmvsgp66csd4I2TDlrYc=
+sukramj.dev/go-hamqtt v0.45.0/go.mod h1:paoS20q9cXq3hC9x/ygofkyDYLu6ByNk2kJeYBT8a5w=
 sukramj.dev/go-mqtt v1.9.1 h1:qDvNzrDR0JOu1MJIDgNr2+saVsNdFK8l44eN+5P9CJM=
 sukramj.dev/go-mqtt v1.9.1/go.mod h1:P6or9BRJvqbZWXHMfwKfCLMP3E728ae1zu+b+xmchho=

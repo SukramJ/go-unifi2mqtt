@@ -278,7 +278,7 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 	}
 	if req.Out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(req.Out); err != nil {
-			return nil, fmt.Errorf("unifi: %s %s: decode response: %w", req.Method, req.Path, err)
+			return nil, fmt.Errorf("unifi: %s %s: decode response: %w", req.Method, req.Path, &DecodeError{Err: err})
 		}
 	}
 	return &ResponseMeta{

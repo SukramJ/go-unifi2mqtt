@@ -78,7 +78,7 @@ controller API to fill those gaps.
 | `mqtt_port` | `1883` | Broker port. |
 | `mqtt_login` / `mqtt_password` | — | Broker credentials. |
 | `mqtt_topic` | `unifi` | The instance name, first level of every topic (`unifi/status/…`, `unifi/set/…`, `unifi/connected`, `unifi/info`). **It is the only thing that keeps two instances on one broker apart**: two consoles or sites need two different names. The default `unifi` is also the default instance name of hobbyquaker's Node.js adapter `unifi2mqtt`; running both on one broker needs one of them renamed. |
-| `mqtt_maintenance` | `true` | The mqtt-smarthome maintenance topics: `unifi/maintenance/set/loglevel` (`error`/`warn`/`info`/`debug`, not persisted), `unifi/maintenance/set/restart` and `unifi/maintenance/stats`. See the security note below. |
+| `mqtt_maintenance` | `true` | The mqtt-smarthome maintenance topics: `unifi/maintenance/set/loglevel` (`error`/`warn`/`info`/`debug`, not persisted), `unifi/maintenance/set/restart`, `unifi/maintenance/stats`, `unifi/maintenance/set/report` (any payload: the site's device profile report) and the retained `unifi/maintenance/report` (head of the newest diagnostic report, for a notification). See the security note below. |
 | `mqtt_stats_interval` | `60` | Seconds between `unifi/maintenance/stats`; `0` switches them off. |
 | `mqtt_client_id` | *(empty)* | Identifier presented to the broker. Empty means `unifi2mqtt-` + `mqtt_topic`. Set it when two instances share one broker — two clients on one identifier evict each other in a loop. |
 | `mqtt_tls` | `false` | Connect to the broker via TLS. With the default `mqtt_port` 1883 the add-on then uses 8883. Switched on automatically when the broker comes from the Home Assistant MQTT service and that service announces TLS. See [TLS to the broker](#tls-to-the-broker). |
@@ -210,6 +210,20 @@ link, every poll loop with its age, which classic capabilities are live,
 site health and WLANs, all devices with live statistics and PoE draw, and
 the published clients (filterable from ten on). It is read-only: it
 answers "is the bridge doing what it should?", nothing more.
+
+## Diagnostic reports
+
+The panel's **Diagnostics** section lists a report for every start, every
+failed poll of the console, every capability the classic layer loses and
+every refused command — with the debug log of exactly that operation,
+whether or not debug logging is on, and a diagnosis with what to try.
+"Open issue" opens the bug form prefilled and copies the report; with it,
+the debug log and the site inventory are not needed. For a device with
+missing values, "Create device profile" (the whole site; clients as counts
+only) and a learn recording go into the *Device support* form. The API
+key and the passwords are never in a report; the public variant hashes the
+console's host, the site and the devices' MACs, names and addresses. The
+newest 20 reports per kind are kept in `/data/diagreports`.
 
 ## Troubleshooting
 

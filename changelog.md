@@ -1,3 +1,49 @@
+# Unreleased
+
+## Added
+
+- **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
+  `<name>/maintenance/set/report` (any payload) cuts the site's device
+  profile without the web UI, and `<name>/maintenance/report` carries the
+  retained head of the newest report (code, who acts, summary) for a Home
+  Assistant notification. Both follow `MQTT_MAINTENANCE`.
+- **Diagnostic reports** (go-bridgeui `diagreport`). Every start, every
+  failed poll of the console (and the device poll's first outcome), every
+  capability the classic layer loses, and every refused or failed command
+  leaves a report: steps with typed errors (the console's HTTP status and
+  error identifier, the broker's reason code), the target as the poll
+  after a command saw it, and the debug log of exactly that operation,
+  whatever `DEBUG` says. A diagnosis reads it into a stable code with who
+  acts and what to try (17 UniFi codes, e.g. `api-key-refused`,
+  `console-tls`, `classic-login-failed`, `command-refused`; README
+  *Diagnostic reports*). A start on an older UniFi Network is reported as
+  `console-version-untested`, one whose classic login failed with the
+  login's code. The web UI's new **Diagnostics** section lists them,
+  downloads both variants and opens the issue form prefilled. The API key
+  and the passwords are in no variant — and are now masked on the console
+  log too; the public variant hashes the console's host, the site and the
+  devices' MACs, names and addresses. Kept: the newest 20 per kind in
+  `$UNIFI_DATA_DIR/diagreports` (add-on `/data/diagreports`), else the XDG
+  state directory.
+- **Device profile and learn recording** for the site: every adopted
+  device with its type, features, ports, radios and statistics and what
+  the bridge makes of each (unknown features and types are listed as
+  such), the classic layer's capabilities, and the clients as counts only
+  (by type, guest state, VLAN and uplink, published or filtered — no
+  client's name, MAC or address); and a recording of every value that
+  changes at the polls while you act, with your notes. New issue form
+  *Device support* (`device_support.yml`, also in German).
+- Bug report form: a *Diagnostic report* field; with the pasted report the
+  debug log and the site inventory are not needed (AI_POLICY.md updated).
+
+## Changed
+
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.5.0 (was 0.4.1).
+- The console's log records carry `subject=console`, the classic layer's
+  `subject=classic`, a command's its target.
+- Issue guard pinned to `SukramJ/.github` v1.1.0, which accepts the
+  diagnostic report instead of the two files.
+
 # Version 3.3.0 (2026-12-13)
 
 ## Changed

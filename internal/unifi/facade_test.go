@@ -315,3 +315,34 @@ func TestHealthPassesThrough(t *testing.T) {
 		t.Errorf("health = %+v", h)
 	}
 }
+
+// The observer hears the login once — not once per capability it takes
+// down — and a capability's switch off and back on.
+func TestObserverHearsTheSwitches(t *testing.T) {
+	t.Parallel()
+
+	type heard struct {
+		c   unifi.Capability
+		err bool
+	}
+	var got []heard
+	observe := func(c unifi.Capability, err error) { got = append(got, heard{c, err != nil}) }
+
+	failing := &stubClassic{loginErr: errors.New("bad credentials")}
+	f := unifi.NewFacade(unifi.FacadeConfig{Integration: &stubIntegration{}, Classic: failing, SiteRef: "default", Logger: quietLogs, Observe: observe})
+	f.StartClassic(t.Context())
+	if len(got) != 1 || got[0] != (heard{unifi.CapLogin, true}) {
+		t.Fatalf("failed login: heard %v", got)
+	}
+
+	got = nil
+	classic := &stubClassic{healthErr: errors.New("boom")}
+	f = unifi.NewFacade(unifi.FacadeConfig{Integration: &stubIntegration{}, Classic: classic, SiteRef: "default", Logger: quietLogs, Observe: observe})
+	f.StartClassic(t.Context())
+	_, _ = f.Health(t.Context(), "site")
+	_, _ = f.Health(t.Context(), "site") // degraded: no second switch
+	want := []heard{{unifi.CapLogin, false}, {unifi.CapHealth, true}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("heard %v, want %v", got, want)
+	}
+}

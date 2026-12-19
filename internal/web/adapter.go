@@ -44,9 +44,13 @@ type adapter struct {
 }
 
 // siteID is the device ID of the site.
-func siteID(snap *state.Snapshot) string {
-	if snap.Site.Internal != "" {
-		return snap.Site.Internal
+func siteID(snap *state.Snapshot) string { return SiteID(snap.Site) }
+
+// SiteID is the dashboard's device ID of a site: its reference, "site"
+// before one is known. The diagnostics section's device actions name it.
+func SiteID(s model.Site) string {
+	if s.Internal != "" {
+		return s.Internal
 	}
 	return "site"
 }
