@@ -2,6 +2,9 @@
 
 ## Added
 
+- **"Open issue" prefills more** (go-bridgeui v0.7.0): besides the title
+  and the report, the issue form gets the bridge's version, the
+  installation (bug report) and the model (device support).
 - **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
   `<name>/maintenance/set/report` (any payload) cuts the site's device
   profile without the web UI, and `<name>/maintenance/report` carries the
