@@ -46,7 +46,7 @@ body:
       required: true
     attributes:
       label: go-unifi2mqtt-Version
-      placeholder: 3.3.0
+      placeholder: 3.4.0
   - type: textarea
     id: report
     validations:

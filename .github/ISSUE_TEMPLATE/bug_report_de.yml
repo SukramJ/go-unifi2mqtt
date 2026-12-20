@@ -61,7 +61,7 @@ body:
       required: true
     attributes:
       label: Version von go-unifi2mqtt
-      placeholder: 3.3.0
+      placeholder: 3.4.0
       description: >-
         `unifi2mqtt --version`, die Add-on-Version in Home Assistant oder die Zeile
         `unifi2mqtt.boot` am Anfang des Logs.
