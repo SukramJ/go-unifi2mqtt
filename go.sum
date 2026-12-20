@@ -1,5 +1,5 @@
-github.com/SukramJ/go-bridgeui v0.6.0 h1:0AVLjqkNWqjs34LjiJFad0VmLNK4hSAz60KzGIwn2D0=
-github.com/SukramJ/go-bridgeui v0.6.0/go.mod h1:bz2sZBs7mannDbTXXcvbgkQVDbn2JsVfRIGVNLP4qCE=
+github.com/SukramJ/go-bridgeui v0.7.0 h1:O3gp3iQl6FK2srm+EE/XUWmI8ZFJOonn760KgljBKbo=
+github.com/SukramJ/go-bridgeui v0.7.0/go.mod h1:bz2sZBs7mannDbTXXcvbgkQVDbn2JsVfRIGVNLP4qCE=
 golang.org/x/sync v0.25.0 h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=
 golang.org/x/sync v0.25.0/go.mod h1:sUUOizhqBxiL6pEWpqNLUiaJn1ShEbZ6BBqskPbjZm0=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
