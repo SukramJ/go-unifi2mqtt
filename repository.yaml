@@ -3,4 +3,4 @@
 # Supervisor then discovers the add-on in the addon/ subdirectory.
 name: go-unifi2mqtt Add-ons
 url: https://github.com/SukramJ/go-unifi2mqtt
-maintainer: SukramJ <sukramj@icloud.com>
+maintainer: SukramJ <me@sukramj.dev>
