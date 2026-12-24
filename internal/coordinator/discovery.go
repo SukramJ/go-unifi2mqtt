@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -21,7 +21,8 @@ import (
 // Discovery configs are retained and published at QoS 1: they create
 // entities, and a lost one leaves a device silently missing from Home
 // Assistant with its state topics still arriving. State values, by
-// contrast, are QoS 0 — they are republished on the next poll anyway.
+// contrast, are QoS 0: the next change publishes the item again, and so
+// does the full republish after a reconnect.
 
 // Subscriber is the inbound MQTT contract, narrowed to what the
 // coordinator needs for the Home Assistant birth message.
@@ -54,7 +55,7 @@ func (c *Coordinator) publishDiscovery(ctx context.Context, dev *model.Device) e
 
 	// Remember what this device announced, so entities that stop being
 	// generated — a port that disappeared, a radio that was disabled —
-	// can be removed rather than lingering as unavailable forever.
+	// can be removed rather than lingering with nothing to update them.
 	c.mu.Lock()
 	previous := c.announced[dev.MAC]
 	c.announced[dev.MAC] = topics
@@ -120,32 +121,24 @@ func (c *Coordinator) forgetDiscovery(ctx context.Context, mac model.MAC) {
 // watchHomeAssistant subscribes to Home Assistant's status topic and
 // republishes discovery when it comes back.
 //
-// Home Assistant forgets MQTT-discovered entities on restart and relies
-// on integrations re-announcing them. Without this, every HA restart
-// would leave the UniFi devices missing until the daemon happened to
-// restart too.
+// The configs are retained, so a restarted Home Assistant normally gets
+// them from the broker. Re-announcing covers the case where the broker
+// no longer holds them — a store without persistence that restarted
+// together with Home Assistant, a config someone cleared.
 //
-// The grace period exists because HA publishes "online" before its MQTT
-// integration is ready to process discovery; announcing immediately
-// means the payloads are dropped (CONCEPT.md §6.5).
+// The grace period gives Home Assistant's own start time to settle
+// before the configs arrive (CONCEPT.md §6.5).
 //
 // The topic is the runtime's [hapub.Runtime.BirthTopic]: HASS_BIRTH_TOPIC
 // when set, otherwise `homeassistant/status` whatever HASS_BASE_TOPIC is,
 // because Home Assistant derives its default birth topic from the
-// constant default prefix, not from the configured discovery prefix
-// (go-hamqtt v0.42.0, decision 72). Before, this subscribed
-// `<HASS_BASE_TOPIC>/status` and never heard the default birth under
-// another prefix.
+// constant default prefix, not from the configured discovery prefix.
 //
-// This subscription was the one exception to the disjointness the six
-// command filters are held to from phase 9 step 5, when the orphan
-// sweep's snapshot window was `<prefix>/#`, which contains
-// `<prefix>/status`. Since go-hamqtt v0.42.0 (HQ-P1-peer-04) the window
-// subscribes `<prefix>/+/+/config` and `<prefix>/+/+/+/config`, which
-// cannot match `<prefix>/status`, so a retained "online" no longer
-// arrives twice while the window is open. Were it to again, it stays
-// benign and bounded: c.rediscover is buffered-1 with drop-on-full, so
-// the worst case is one extra re-announce.
+// The sweep's snapshot window subscribes `<prefix>/+/+/config` and
+// `<prefix>/+/+/+/config`, which cannot match `<prefix>/status`, so the
+// birth message arrives once. A second delivery would be harmless:
+// c.rediscover is buffered-1 with drop-on-full, so it costs at most one
+// extra re-announce.
 func (c *Coordinator) watchHomeAssistant(ctx context.Context, sub Subscriber) error {
 	if c.hass == nil || sub == nil {
 		return nil
@@ -281,7 +274,7 @@ func (c *Coordinator) DiscoveryConfig(baseTopic, language string) hass.Config {
 //
 // Called only once the classic layer has actually answered: announcing
 // them without it would create entities whose topics never receive a
-// value, leaving them unavailable forever (CONCEPT.md §3.3).
+// value, leaving them at "unknown" forever (CONCEPT.md §3.3).
 func (c *Coordinator) publishHealthDiscovery(ctx context.Context) error {
 	if c.hass == nil || c.healthDiscovered.Load() {
 		return nil

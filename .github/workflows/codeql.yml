@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+
 name: codeql
 
 # CodeQL static analysis (SAST). Complements gosec/govulncheck with
@@ -44,9 +47,10 @@ jobs:
           languages: go
           # Go's CodeQL extractor requires a real compile (build-mode: none
           # is rejected for Go). autobuild runs the module's `go build`; the
-          # web UI's static assets are committed under internal/web/static
-          # and go:embed-ed directly, so a fresh checkout builds with no
-          # prior asset step — the same assumption the `build` CI job relies on.
+          # web UI's assets come embedded with go-bridgeui and the labels are
+          # committed under internal/web/i18n, so a fresh checkout builds with
+          # no prior asset step — the same assumption the `build` CI job relies
+          # on.
           build-mode: autobuild
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6

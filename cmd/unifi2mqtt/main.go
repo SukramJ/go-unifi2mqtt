@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Command unifi2mqtt is the UniFi Network → MQTT bridge daemon.
 //
@@ -375,10 +375,9 @@ func bridge(
 	// exists — and the will is the discovery runtime's own statement, so
 	// the coordinator (which owns the topic layout the runtime derives
 	// it from) is built first. Every field is copied rather than
-	// respelled: two sibling bridges in this programme configure a will
-	// whose topic no published entity references, and the broker then
-	// dutifully writes "offline" on a crash while every entity stays
-	// available forever, showing the last value it ever saw.
+	// respelled: a will on a topic no published entity references would
+	// leave every entity available after a crash, showing the last value
+	// it ever saw.
 	will, err := c.Will()
 	if err != nil {
 		return fmt.Errorf("unifi2mqtt: mqtt will: %w", err)
@@ -441,9 +440,8 @@ func bridge(
 	// outcome, so a broker that is still booting — the power-outage
 	// case, where the daemon and the broker start together — has to be
 	// retried here rather than treated as a fatal configuration error.
-	// go-mqtt v1.4.0 extracted that retry out of the bridges that had
-	// each written it; the zero RetryConfig is 1s growing to 30s and
-	// keeps trying until ctx is done, which is what a daemon wants.
+	// The zero RetryConfig is 1s growing to 30s and keeps trying until
+	// ctx is done, which is what a daemon wants.
 	step := dg.startup.Step(diag.StepMQTT)
 	err = mqtt.ConnectWithRetry(ctx, lifecycle, mqtt.RetryConfig{Logger: logger})
 	step.End(err)
@@ -561,8 +559,8 @@ func buildFacade(
 }
 
 // inventory reads everything the Integration API offers for the site
-// and summarises it. This is phase 1's deliverable and doubles as the
-// operator's "is my configuration right?" check.
+// and summarises it: what `--once` prints, and the operator's "is my
+// configuration right?" check.
 func inventory(
 	ctx context.Context,
 	client *integration.Client,
@@ -641,9 +639,8 @@ func printNetworks(networks []model.Network, wlans []model.WLAN) {
 	}
 }
 
-// printClients also reports how the configured VLAN/network filters
-// would land, which is the point of running this before phase 4 turns
-// clients into Home Assistant entities.
+// printClients also reports which network and VLAN each client falls
+// into, which is what the CLIENTS network and VLAN filters go by.
 func printClients(clients []model.Client, networks []model.Network, cfg *config.Config) {
 	fmt.Printf("\nCLIENTS (%d)\n", len(clients))
 
@@ -800,9 +797,7 @@ func mqttTLSConfig(cfg *config.Config) (*tls.Config, error) {
 //
 // A function rather than an inline literal specifically so it can be
 // asserted: bridge() dials a broker and blocks, so a policy spelled
-// inline there is a policy nothing checks. go-daikin2mqtt's equivalent
-// step found exactly this — rewriting the will as a literal survived
-// its whole suite until the copy was extracted.
+// inline there is a policy nothing checks.
 func bridgeWill(w hapub.Will) *mqtt.Will {
 	return &mqtt.Will{
 		Topic:   w.Topic,
@@ -816,7 +811,7 @@ func bridgeWill(w hapub.Will) *mqtt.Will {
 // breaker's Reset as its first OnConnect callback, ahead of every
 // announcement registered after it. A connection drop fails each QoS 1
 // publish in flight with ErrConnectionLost, and each counts, so one drop
-// can leave the circuit open although the link is back; go-mqtt v1.9.0
+// can leave the circuit open although the link is back; go-mqtt
 // recommends Breaker.Reset from Lifecycle.OnConnect for exactly this.
 func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecycle {
 	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)

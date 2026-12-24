@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -122,7 +122,7 @@ func TestDiscoveryDisabled(t *testing.T) {
 }
 
 // A decommissioned device must have its entities removed, or Home
-// Assistant keeps a set of permanently unavailable ones forever.
+// Assistant keeps a set of them that nothing updates any more.
 func TestRemovedDeviceClearsItsEntities(t *testing.T) {
 	t.Parallel()
 
@@ -223,9 +223,9 @@ func TestRemovedPortClearsOnlyItsEntities(t *testing.T) {
 	}
 }
 
-// The birth subscription is the runtime's BirthTopic (go-hamqtt v0.42.0,
-// decision 72): homeassistant/status under a non-default HASS_BASE_TOPIC,
-// where `<HASS_BASE_TOPIC>/status` never heard Home Assistant's default
+// The birth subscription is the runtime's BirthTopic:
+// homeassistant/status under a non-default HASS_BASE_TOPIC, where
+// `<HASS_BASE_TOPIC>/status` would never hear Home Assistant's default
 // birth, and HASS_BIRTH_TOPIC when the operator set one.
 func TestTheBirthSubscriptionIsTheRuntimesBirthTopic(t *testing.T) {
 	t.Parallel()
@@ -251,9 +251,8 @@ func TestTheBirthSubscriptionIsTheRuntimesBirthTopic(t *testing.T) {
 	}
 }
 
-// Home Assistant forgets MQTT-discovered entities on restart and relies
-// on integrations re-announcing them. Without this every HA restart
-// leaves the UniFi devices missing until the daemon restarts too.
+// A birth re-announces the configs, for a broker that lost its retained
+// store together with Home Assistant's restart.
 func TestHomeAssistantBirthTriggersRepublish(t *testing.T) {
 	t.Parallel()
 
@@ -397,11 +396,7 @@ func TestDiscoveryPayloadIsValidJSON(t *testing.T) {
 // classic layer ever answered", which is what the orphan sweep reads to
 // decide whether the site class may be judged at all — and a reconnect
 // says nothing about the console. Clearing that one too would un-ready
-// the sweep's own signal on every reconnect, which is precisely the
-// split ADR 0070 phase 9 step 5 introduced.
-//
-// The mutant's direction is safe — the sweep does less — which is why
-// nothing else catches it.
+// the sweep's own signal on every reconnect.
 func TestAReconnectReopensDiscoveryWithoutUnreadyingTheSweep(t *testing.T) {
 	t.Parallel()
 

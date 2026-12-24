@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package config_test
 
@@ -29,9 +29,8 @@ import (
 //	                       at runtime — the worst of the four, because
 //	                       everything looks fine
 //
-// Phase 8 found 22 options unreachable from the add-on this way. These
-// tests exist so the next one is caught before release rather than by a
-// user wondering why a setting does nothing.
+// These tests catch an option that is unreachable from the add-on before
+// a release does.
 
 const addonDir = "../../addon"
 

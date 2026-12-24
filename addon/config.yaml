@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+#
 # Home Assistant add-on manifest for go-unifi2mqtt.
 #
 # version MUST equal the published image tag (ghcr.io/sukramj/go-unifi2mqtt-addon-{arch})
@@ -153,7 +156,7 @@ options:
   # Only if you changed the birth topic in the MQTT integration's options;
   # empty means Home Assistant's default, homeassistant/status.
   hass_birth_topic: ""
-  # Remove discovery configs this add-on owns but no longer publishes.
+  # Remove discovery configs this run published and has since given up.
   hass_cleanup: true
 
   # --- Misc ---

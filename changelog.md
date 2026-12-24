@@ -1,3 +1,15 @@
+# Unreleased
+
+## Changed
+
+- **Heads and notices**: the heads of the files name "The go-unifi2mqtt
+  Authors" (`AUTHORS`); `THIRD-PARTY-NOTICES.md` names the linked modules,
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+  The release archives carry the notices, both images the licence too.
+- **Comments, messages and pages**: statements about the UniFi APIs, Home
+  Assistant, MQTT and this bridge checked and corrected, among them what an
+  SSID filter does without the classic API.
+
 # Version 3.4.0 (2026-12-20)
 
 ## Added
@@ -458,9 +470,8 @@ history, areas and automations behind a new key.
 
 An operator comparing this bridge against its siblings is not missing a
 feature — the bundle is withheld on purpose. The decision is recorded
-with notice rather than left to be re-derived:
-`notes/adr0070-phase9-measurement.md` states the exact condition that
-would make the bundle possible, namely an identity that is per console,
+with notice rather than left to be re-derived. The condition that
+would make the bundle possible is an identity that is per console,
 stable across restarts and upgrades, known before the first publish,
 and **outside both registry keys** (`unique_id` and
 `device.identifiers`).

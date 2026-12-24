@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -22,11 +22,11 @@ import (
 // Three rules shape this file, and each one exists because breaking it
 // produces a specific, unpleasant failure:
 //
-//  1. The MQTT handler never blocks. It runs inline in the client's
-//     read loop, the same goroutine that decodes acknowledgements and
-//     feeds the keep-alive watchdog. A handler that waits on an HTTP
-//     round-trip to the console stalls both, and the watchdog declares
-//     a healthy connection dead.
+//  1. The command handler never blocks. The router delivers on a worker
+//     goroutine whose queue is bounded; a handler that waited on an HTTP
+//     round-trip to the console would let that queue fill up, and the
+//     router refuses further commands then. So the handler parses and
+//     enqueues, and [Coordinator.commandLoop] talks to the console.
 //
 //  2. Retained messages are dropped, and so are empty ones. On every
 //     (re)connect the broker re-delivers the last retained message per
@@ -137,8 +137,8 @@ var ErrNoSubscriber = errors.New("coordinator: no MQTT subscriber configured")
 // `<name>/maintenance/set/#`, which lives under another function and
 // cannot meet them. This daemon holds two other subscriptions — Home
 // Assistant's status topic and the sweep's transient window on
-// `<prefix>/+/+/config` and `<prefix>/+/+/+/config` — which no longer
-// overlap each other since go-hamqtt v0.42.0; see watchHomeAssistant.
+// `<prefix>/+/+/config` and `<prefix>/+/+/+/config` — which do not
+// overlap each other either; see watchHomeAssistant.
 //
 // It is also used as [hapub.StateConfig.CommandFilters], which refuses
 // a state publish that would land inside this process's own

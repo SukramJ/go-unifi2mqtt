@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -24,15 +24,14 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
 
-// The go-hamqtt plane assertions — ADR 0070 phase 9, step 5.
+// The go-hamqtt plane assertions.
 //
 // Every test here covers something no golden can: the pinned surface
-// records topics, payloads, QoS and retain flags, and most of what this
-// step changed moves none of those. A QoS field left unset on the
-// command plane, a runtime that outlives the connection it remembers, a
-// state publish that bypasses the dedup gate and an availability marker
-// refused by a tripped circuit breaker are all invisible to a byte
-// comparison — which is why this file exists at all.
+// records topics, payloads, QoS and retain flags. A QoS field left unset
+// on the command plane, a runtime that outlives the connection it
+// remembers, a state publish that bypasses the dedup gate and an
+// availability marker refused by a tripped circuit breaker are all
+// invisible to a byte comparison.
 
 // --- QoS ---------------------------------------------------------------
 
@@ -76,8 +75,8 @@ func TestQoSIsStatedNotDefaulted(t *testing.T) {
 // reached; a test that reads the recorded publish cannot. This drives
 // the two planes that publish — the availability marker through
 // [hapub.Runtime] and a state value through [hapub.StatePublisher] —
-// and one retained clear, and requires the exact split measurement §2.6
-// recorded: availability at 1, state at 0, everything retained.
+// and one retained clear, and requires the split plane.go states:
+// availability at 1, state at 0, everything retained.
 func TestEveryPlanePublishReachesTheWireAtTheStatedQoS(t *testing.T) {
 	t.Parallel()
 
@@ -200,8 +199,8 @@ func TestEmptyStatePayloadIsEvictedAndStillDeduplicated(t *testing.T) {
 // resetting a field of it.
 //
 // Asserting the object identity rather than a field is deliberate: a
-// memo the library adds later is covered the day it is added, and this
-// is the property step 6 depends on. See [Coordinator.newRuntime].
+// memo the library adds later is covered the day it is added. See
+// [Coordinator.newRuntime].
 func TestOnConnectRebuildsTheDiscoveryRuntime(t *testing.T) {
 	t.Parallel()
 
@@ -244,11 +243,8 @@ func TestOnConnectRebuildsTheDiscoveryRuntime(t *testing.T) {
 // steady-state boot does not re-send it forever. That memo is correct
 // per *connection* and wrong per process: a QoS 0 publish "succeeds"
 // when the bytes reach a socket, and if that socket then died the
-// broker applied none of them. At step 6 the memo in question is the
-// retraction of every per-entity config, and a retry that re-sends zero
-// of them publishes the device bundle into a tree that still holds them
-// — which Home Assistant refuses with one `WARNING [mqtt.entity]
-// Received a conflicting MQTT discovery message` and no entities.
+// broker applied none of them. A retry that trusts the memo re-sends
+// nothing.
 //
 // The second row asserts the DEFECT. It is what turns red if the
 // runtime ever stops being rebuilt.
@@ -493,7 +489,8 @@ func mapKeys(m map[string]bool) []string {
 // client that re-matches each copy against its whole filter list then
 // runs every matching handler per copy — so two overlapping filters
 // power-cycle a port twice per press, with nothing in any log.
-// openccu-loom measured exactly that against Mosquitto 2.1.2.
+// go-hamqtt records the measurement, against Mosquitto 2.1.2, at its
+// publisher.CommandRouter.
 func TestSubscriptionFiltersCannotOverlap(t *testing.T) {
 	t.Parallel()
 
@@ -597,8 +594,7 @@ func TestNothingThisDaemonPublishesIsAlsoSubscribed(t *testing.T) {
 // onCommand keeps its own `if msg.Retain` check, and that check would
 // mask this one from every test that drives the handler directly — so
 // the policy is asserted here against a router built by the production
-// constructor. go-homeconnect2mqtt's equivalent step found exactly that
-// masking with a mutation.
+// constructor.
 func TestTheRouterItselfDropsARetainedDelivery(t *testing.T) {
 	t.Parallel()
 
@@ -744,15 +740,10 @@ func TestSubscribeCommandsFailsTheBootOnASelfEcho(t *testing.T) {
 
 // The state plane says what its pulses would be delivered at.
 //
-// [hapub.StateConfig.PulseQoS] is the one field in that package whose
-// default is QoS 0 rather than QoS 1, so a plane that states
-// StateConfig.QoS and leaves PulseQoS alone is publishing pulses at a
-// level nobody chose. This daemon publishes none, which is exactly why
-// no other assertion here can see the field: the constants match, the
-// wire is empty, and a golden records nothing. go-hamqtt v0.34.0 says
-// it at construction, and this drives that constructor and requires
-// the warning to be absent — so removing PulseQoS from the config
-// fails here and nowhere else.
+// A plane that states StateConfig.QoS and leaves PulseQoS alone is
+// publishing pulses at a level nobody chose; go-hamqtt warns about it at
+// construction. This drives that constructor and requires the warning to
+// be absent, so removing PulseQoS from the config fails here.
 func TestTheStatePlaneStatesItsPulseQoS(t *testing.T) {
 	t.Parallel()
 
@@ -822,15 +813,12 @@ func TestTheWillWritesTheTopicEveryEntityReads(t *testing.T) {
 }
 
 // The runtime derives its status topic from the layout rather than
-// taking a literal, so the will, the announcements and all 315
-// configs' availability lists cannot disagree.
+// taking a literal, so the will, the announcements and every config's
+// availability list cannot disagree.
 //
-// The mutation that replaces the layout with an *equivalent* literal
-// moves nothing observable and is recorded as equivalent; what it costs
-// is this guarantee — [hapub.New] refuses a StatusTopic that disagrees
-// with the layout, and a literal is refused by nobody. The derivation
-// is asserted over two roots so a layout that ignored its input would
-// be caught too.
+// [hapub.New] refuses a StatusTopic that disagrees with the layout, and
+// a literal is refused by nobody. The derivation is asserted over two
+// roots so a layout that ignored its input would be caught too.
 func TestTheRuntimeDerivesItsStatusTopicFromTheLayout(t *testing.T) {
 	t.Parallel()
 
@@ -907,9 +895,8 @@ func TestThePlanesRefuseToSubscribeWithoutASubscriber(t *testing.T) {
 // The availability marker goes around the circuit breaker, and
 // everything else goes through it.
 //
-// [mqtt.Breaker] still counts ErrConnectionLost and ErrAckTimeout (only
-// ErrNotConnected is neutral since go-mqtt v1.9.0), so a connection drop
-// can still leave the circuit open — and the first thing a reconnected
+// [mqtt.Breaker] counts ErrConnectionLost and ErrAckTimeout (only
+// ErrNotConnected is neutral), so a connection drop can leave the circuit open — and the first thing a reconnected
 // daemon does is announce itself online. Driven against a
 // deliberately tripped breaker, which is the state a reconnect actually
 // finds.
@@ -951,9 +938,8 @@ func TestTheAvailabilityMarkerDoesNotGoThroughTheBreaker(t *testing.T) {
 // --- the sweep ---------------------------------------------------------
 
 // The sweep's snapshot window covers every discovery config topic form
-// — `<prefix>/+/+/config` and `<prefix>/+/+/+/config` since go-hamqtt
-// v0.42.0 (HQ-P1-peer-04), no longer `<prefix>/#` — and it is torn down
-// again.
+// — `<prefix>/+/+/config` and `<prefix>/+/+/+/config` — and it is torn
+// down again.
 //
 // Derived by driving a real pass rather than by asking an accessor, so
 // the helper the other reconcile tests use cannot drift from what is
@@ -1189,8 +1175,8 @@ func TestOwnsConfigTopicIsNarrow(t *testing.T) {
 	}
 }
 
-// The legacy topic form is stated, and it is the one measured at 315 of
-// 315 rather than the one that reproduces none.
+// The legacy topic form is stated, and it is the one every published
+// config is on.
 func TestTheLegacyConfigTopicFormIsTheFiveSegmentOne(t *testing.T) {
 	t.Parallel()
 
@@ -1234,20 +1220,13 @@ func withSampleClients(h *harness) {
 	h.src.mu.Unlock()
 }
 
-// The composition root states the legacy topic form, and it is the one
-// the installed fleet is actually on.
+// The composition root states the legacy topic form.
 //
 // [Coordinator.RuntimeConfig] is a method rather than a literal so a
-// daemon and its tests cannot be configured differently — and then no
-// test read it. Dropping LegacyEntityTopics from it survived the whole
-// suite: the field has no live consumer yet, so nothing saw it go. Its
-// siblings are all covered behaviourally; this one needs an assertion
-// at the use site, because TestTheLegacyConfigTopicFormIsTheFiveSegmentOne
+// daemon and its tests cannot be configured differently. The field has
+// no consumer on the wire while the daemon publishes no bundles, so its
+// loss moves nothing else: TestTheLegacyConfigTopicFormIsTheFiveSegmentOne
 // tests the function and never its statement here.
-//
-// Zero consequence today. At step 6 it is the input whose loss
-// publishes the device bundle into a tree that still holds all 315
-// per-entity configs.
 func TestTheRuntimeConfigStatesTheLegacyTopicForm(t *testing.T) {
 	t.Parallel()
 
@@ -1326,8 +1305,8 @@ func TestOnlyTheAvailabilityMarkerBypassesTheBreaker(t *testing.T) {
 // The maintenance topics act on the daemon itself: `loglevel` on the
 // handler's level, `restart` on the graceful shutdown — and the restart
 // only where something restarts the process afterwards, and not within
-// the restart latch after the process start (go-hamqtt v0.42.0,
-// HQ-P0-cmd-20). Deps.RestartLatch reaches the instance both ways: no
+// the restart latch after the process start. Deps.RestartLatch reaches
+// the instance both ways: no
 // latch (-1) lets a supervised restart through, an hour-long latch
 // refuses it whatever the test binary's age.
 func TestMaintenanceReachesTheDaemon(t *testing.T) {

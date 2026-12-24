@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+#
 # go-unifi2mqtt — annotated reference configuration.
 #
 # Copy to config.yaml and edit. The daemon looks for the file in this order:
@@ -13,8 +16,8 @@
 # ---------------------------------------------------------------------------
 # UniFi console — official Network Integration API
 # ---------------------------------------------------------------------------
-# Requires UniFi Network 10.5 or newer (older versions may work, untested). The API key is created in the UniFi
-# Network UI under Settings -> Control Plane -> Integrations and inherits the
+# Verified against UniFi Network 10.5 and newer; older versions may work.
+# The API key is created in the UniFi Network UI under Settings -> Control Plane -> Integrations and inherits the
 # permissions of the admin that created it — a read-only admin is enough
 # unless CONTROLS_ENABLE is true.
 HOST: 192.168.1.1 # IP / hostname of the console
@@ -33,7 +36,7 @@ VERIFY_TLS: false
 
 # HTTP timeouts / retry behaviour against the console.
 HTTP_TIMEOUT: 10 # Per-request timeout (s)
-HTTP_RETRIES: 3 # Retries on 5xx / network errors (429 always honours Retry-After)
+HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as Retry-After says)
 
 # ---------------------------------------------------------------------------
 # Classic controller API (optional fallback)
@@ -48,7 +51,7 @@ HTTP_RETRIES: 3 # Retries on 5xx / network errors (429 always honours Retry-Afte
 #   - site health: WAN status, WAN IP, latency, throughput, client counts
 #   - per-client SSID, signal strength, hostname and the blocked flag
 #   - PoE power draw in watts per port
-#   - blocking clients and the locate LED (see CONTROLS below)
+#   - blocking clients, the locate LED and switching an SSID (see CONTROLS below)
 # A login failure here is not fatal: those capabilities stay unavailable
 # and the daemon keeps running on the official API alone.
 CLASSIC_ENABLE: false
@@ -124,7 +127,7 @@ HASS_CLEANUP: true
 REFRESH_DEVICES: 60 # Device list (state, firmware, update available)
 REFRESH_CLIENTS: 30 # Client list — sets presence detection latency
 REFRESH_HEALTH: 60 # Site health / WAN status (needs CLASSIC_ENABLE)
-REFRESH_STATIC: 3600 # Rarely-changing data: controller info, WLAN/network catalogue
+REFRESH_STATIC: 3600 # Rarely-changing data: ports, radios, uplinks, WLAN/network catalogue
 
 # Per-device statistics (CPU, memory, uptime, uplink rates) cost one request
 # per online device, while the device list above is a single request. Set this
@@ -161,7 +164,7 @@ CLIENTS:
   # filter above is bypassed — the explicit allowlist wins.
   INCLUDE_MACS: []
 
-  # MAC addresses never published. Applied last, so it also overrides
+  # MAC addresses never published. Checked first, so it also overrides
   # INCLUDE_MACS.
   EXCLUDE_MACS: []
 

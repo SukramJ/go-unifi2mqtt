@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -11,25 +11,23 @@ import (
 	hatopic "sukramj.dev/go-hamqtt/topic"
 )
 
-// What this package tells the go-hamqtt runtime — ADR 0070 phase 9,
-// step 5.
+// What this package tells the go-hamqtt runtime.
 //
-// The rendering experiment in hamqtt.go stayed unwired on purpose. The
-// three strings below are the parts of it the *publishing* planes need,
-// and they are here rather than in the coordinator for the same reason
-// [Topics] is an interface: a second spelling of any of them is a
-// divergence nothing would report.
+// These are the strings the *publishing* planes need, and they are here
+// rather than in the coordinator for the same reason [Topics] is an
+// interface: a second spelling of any of them is a divergence nothing
+// would report.
 
 // NewLayout exposes this bridge's topic tree as a
 // [hatopic.SmartHomeLayout].
 //
-// It is the same unexported layout the rendering path uses, and it is
-// exported because three independent readers now need it to agree: the
-// discovery configs' availability entries, [publisher.Config.Layout] —
-// which derives the runtime's status topic from [hatopic.Layout.Bridge]
-// and refuses a [publisher.Config.StatusTopic] that disagrees with it —
-// and the Last Will the MQTT client is built with. One typo there greys
-// out the whole fleet under `availability_mode: "all"`, and the only
+// It is the same unexported layout the rendering in hamqtt.go uses, and
+// it is exported because three readers have to agree on it: the discovery
+// configs' availability entries, [publisher.Config.Layout] — which
+// derives the runtime's status topic from [hatopic.Layout.Bridge] and
+// refuses a [publisher.Config.StatusTopic] that disagrees with it — and
+// the Last Will the MQTT client is built with. One typo there greys out
+// the whole fleet under `availability_mode: "all"`, and the only
 // evidence is every entity being unavailable at once.
 //
 // Being a [hatopic.SmartHomeLayout] is what puts the runtime on
@@ -45,11 +43,8 @@ func NewLayout(t Topics) hatopic.SmartHomeLayout { return hamqttLayout{topics: t
 // be one of ours, whatever else its topic looks like, and a shared
 // discovery tree carries plenty of them.
 //
-// Derived from [allPlatforms] rather than retyped. It used to be a
-// second hand-written spelling of the same five strings, which is the
-// twin nothing compared: PR #29 tied the *fixture* spelling to
-// [PublishedPlatforms] and left this production-to-production pair
-// untied.
+// Derived from [allPlatforms] rather than retyped: two hand-written
+// spellings of the same five strings are a pair nothing compares.
 var publishedPlatforms = func() map[string]bool {
 	m := make(map[string]bool, len(allPlatforms))
 	for _, p := range allPlatforms {
@@ -110,10 +105,9 @@ func OwnsConfigTopic(t publisher.ConfigTopic) bool {
 // The sweep hands its [publisher.SweepRequest.Inspect] hook a parsed
 // topic and a body, and the claim list is keyed on the topic string, so
 // the string has to come back. It is rendered through
-// [publisher.LegacyTopicWithNodeID] rather than joined here, because
-// that is the same function step 6's retraction list will be rendered
-// by: a second spelling would let the sweep and the bundle migration
-// disagree about which topic an entity is on.
+// [publisher.LegacyTopicWithNodeID] rather than joined here, the
+// function [LegacyConfigTopicForms] names to the runtime, so the sweep
+// and the runtime cannot disagree about which topic an entity is on.
 func ConfigTopicFor(prefix string, t publisher.ConfigTopic) string {
 	return publisher.LegacyTopicWithNodeID(publisher.LegacyEntity{
 		Prefix:   prefix,
@@ -126,16 +120,15 @@ func ConfigTopicFor(prefix string, t publisher.ConfigTopic) string {
 // LegacyConfigTopicForms states which per-entity config topic form this
 // daemon's installed fleet is on, for [publisher.Config.LegacyEntityTopics].
 //
-// The five-segment, node-id-bearing form, measured at **315 of 315** at
-// step 4 — and [publisher.LegacyTopicByUniqueID] at **0 of 315**, which
-// is why naming the wrong one here would turn a working retraction into
-// none at step 6.
+// It is the five-segment form with a node id. Every config this daemon
+// publishes is on it, and none is on the form
+// [publisher.LegacyTopicByUniqueID] renders.
 //
-// It is the library's own default, so stating it changes nothing today.
-// It is stated anyway because [publisher.Config.LegacyEntityTopics]
-// *replaces* the default rather than extending it: the day a second
-// form is added, the reader has to see that the first one was a
-// decision and not an omission.
+// It is the library's own default. It is stated because
+// [publisher.Config.LegacyEntityTopics] *replaces* the default rather
+// than extending it: a list naming only another form would retract
+// nothing, and the day a second form is added, the reader has to see
+// that the first one is a decision and not an omission.
 func LegacyConfigTopicForms() []publisher.LegacyTopicFunc {
 	return []publisher.LegacyTopicFunc{publisher.LegacyTopicWithNodeID}
 }

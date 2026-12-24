@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -92,16 +92,15 @@ func TestControlsAreNeverOptimistic(t *testing.T) {
 	}
 }
 
-// TestButtonsCarryOnlyKeysTheButtonSchemaDeclares is the regression for
-// F2 of notes/adr0070-phase9-measurement.md.
+// TestButtonsCarryOnlyKeysTheButtonSchemaDeclares keeps "state_topic"
+// and "optimistic" off the button payloads: the MQTT button schema
+// declares neither.
 //
-// Every one of this bridge's button payloads used to carry
-// "state_topic": "" and "optimistic": false, neither of which the MQTT
-// button schema declares. Home Assistant drops both silently — its
-// discovery schemas are extra=REMOVE_EXTRA — so the buttons worked and
-// nothing said otherwise. A validator reading the payload as a document
-// refuses it, and once a device's entities are published as one bundle
-// a refusal costs that device every entity it has, not the button.
+// Home Assistant drops both silently — its discovery schemas are
+// extra=REMOVE_EXTRA — so a button that carries them works and nothing
+// says otherwise. A validator reading the payload as a document refuses
+// it, and in a device bundle a refusal costs the device every entity it
+// has, not the button.
 func TestButtonsCarryOnlyKeysTheButtonSchemaDeclares(t *testing.T) {
 	t.Parallel()
 

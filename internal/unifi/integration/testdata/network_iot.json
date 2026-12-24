@@ -6,7 +6,7 @@
   "vlanId": 20,
   "default": false,
   "metadata": {
-    "type": "USER_DEFINED"
+    "origin": "USER_DEFINED"
   },
   "ipv4Configuration": {
     "autoScaleEnabled": false,

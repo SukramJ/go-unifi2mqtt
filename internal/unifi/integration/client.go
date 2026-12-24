@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package integration is the client for the official UniFi Network
 // Integration API v1.
@@ -249,8 +249,8 @@ func (c *Client) Device(ctx context.Context, siteID, deviceID string) (model.Dev
 // DeviceStats fetches the latest statistics sample for one device.
 //
 // Callers should skip devices that are not [model.DeviceState.IsOnline]:
-// an offline device answers with an empty sample, so the call is pure
-// overhead on a site with unplugged hardware (CONCEPT.md §8.2).
+// the schema requires no value but `interfaces`, and a sample of a device
+// that is offline says nothing about it (CONCEPT.md §8.2).
 func (c *Client) DeviceStats(ctx context.Context, siteID, deviceID string) (model.DeviceStats, error) {
 	var s deviceStatistics
 	path := c.path("/v1/sites/" + siteID + "/devices/" + deviceID + "/statistics/latest")

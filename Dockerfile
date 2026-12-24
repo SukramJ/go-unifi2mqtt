@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 # Multi-stage build for go-unifi2mqtt.
 #
 # CGO is disabled so the resulting binary is statically linked against
 # Go's net package — that means the runtime image can be distroless,
 # carrying no shell, no package manager and no userland to attack.
 #
-# Unlike go-mtec2mqtt there is no operator-editable catalog file: the
+# There is no operator-editable catalog file: the
 # UniFi entity model is derived from the controller's API responses at
-# runtime, so the image only carries the binary plus the annotated
-# config-template.yaml for reference. The optional web UI's static
-# assets are go:embed-ed into the binary.
+# runtime, so the image only carries the binary, the annotated
+# config-template.yaml for reference, the licence and the notices. The
+# optional web UI's static assets are go:embed-ed into the binary.
 
 # ---------- Stage 1: build ----------
 FROM golang:1.27.5-alpine AS builder
@@ -44,11 +45,11 @@ FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
 
 COPY --from=builder /out/unifi2mqtt /app/
-COPY --from=builder /src/config-template.yaml /app/
+COPY --from=builder /src/config-template.yaml /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
 
 # /config is the canonical mount point for the operator's config.yaml.
-# XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v
-# ./my-config:/config:ro` Just Works.
+# XDG_CONFIG_HOME steers config.Locate at the mount: with `docker run -v
+# ./my-config:/config:ro` it reads my-config/unifi2mqtt/config.yaml.
 VOLUME ["/config"]
 ENV XDG_CONFIG_HOME=/config
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package main
 
@@ -116,9 +116,7 @@ func TestTruncate(t *testing.T) {
 //
 // It is a function rather than an inline literal in bridge() precisely
 // so this assertion is reachable: bridge() dials a broker and blocks,
-// so a will spelled inline there is a will nothing checks —
-// go-daikin2mqtt's equivalent step found exactly that when rewriting
-// the will as a literal survived its whole suite.
+// so a will spelled inline there is a will nothing checks.
 func TestBridgeWillCopiesEveryField(t *testing.T) {
 	t.Parallel()
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -155,9 +155,8 @@ func (c *Coordinator) publishPort(ctx context.Context, mac model.MAC, p *model.P
 	}
 
 	// Wattage exists only with the classic layer, and only for ports
-	// actually delivering power. Publishing 0 W for the rest would fill
-	// Home Assistant with flat-zero sensors that look like real
-	// readings (CONCEPT.md §2.2).
+	// actually delivering power: 0 W for the rest would look like a real
+	// reading (CONCEPT.md §2.2). No discovery config points at the topic.
 	if p.PoE.PowerW <= 0 {
 		return nil
 	}

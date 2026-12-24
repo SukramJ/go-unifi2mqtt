@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -52,7 +52,7 @@ type diagState struct {
 }
 
 // clientCounts is what a client poll leaves for the reports: counts by
-// kind, never a client's identity (owner decision 2026-12-19).
+// kind, never a client's identity.
 type clientCounts struct {
 	total, published int
 	byType           map[model.ClientType]int

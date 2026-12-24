@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -17,7 +17,7 @@ import (
 // version that named an entity differently, by a run with a different
 // filter set, or by a device removed while the daemon was stopped.
 // Those configs are retained, so Home Assistant recreates the entity on
-// every start and it sits there unavailable forever, with nothing in
+// every start and it stays there, updated by nobody, with nothing in
 // any log to say why.
 //
 // The reconcile reads what is actually retained under the discovery
@@ -29,22 +29,19 @@ import (
 //
 // # Why ownership here is a claim list, not a predicate
 //
-// Every sibling bridge in this programme separates two instances of
-// itself by a string in the payload: go-homeconnect2mqtt requires the
-// state topic to sit under the publishing instance's own MQTT root
-// (its PR #44), which go-mtec2mqtt's PR #54 established as the rule.
-//
-// That rule has nothing to key on here. A state topic in this bridge is
-// "<root>/<site>/…". The root is MQTT_TOPIC, which is exactly what the
-// availability-topic check already reads, and the site segment is
-// Site.Internal, which is "default" on every UniFi console out of the
+// Requiring the state topic to sit under the publishing instance's own
+// MQTT root separates two instances only when their roots differ, and
+// here that rule has nothing to key on. A state topic in this bridge is
+// "<root>/status/<site>/…". The root is MQTT_TOPIC, which is exactly
+// what the availability-topic check already reads, and the site segment
+// is Site.Internal, which is "default" on every UniFi console out of the
 // box. Two instances bridging two *different consoles* to one broker
 // with the shipped configuration publish byte-identical config topics,
 // unique_ids, availability topics and state topics for the whole site
-// plane. No predicate over today's strings separates them, and
-// TestOwnershipCannotSeparateTwoConsolesOnOneRoot measured the
-// consequence: one console's daemon deleted the other console's SSID
-// switch out of Home Assistant.
+// plane. No predicate over those strings separates them, and
+// TestOwnershipCannotSeparateTwoConsolesOnOneRoot shows it: a sweep that
+// judged by the payload would delete the other console's SSID switch out
+// of Home Assistant.
 //
 // So ownership is not asked of the payload at all. It is *recorded*:
 // the sweep may clear a retained config only if this process published
@@ -99,30 +96,21 @@ func (c Class) String() string {
 //
 // # It is not subscribed to by anything, and that is deliberate
 //
-// The orphan sweep does *not* use this filter alone. It opens a go-hamqtt
-// snapshot window (see collectRetainedConfigs in the coordinator) over
-// `<prefix>/+/+/config` and `<prefix>/+/+/+/config` since go-hamqtt
-// v0.42.0 (`<prefix>/#` before it), which is strictly wider — it also
-// replays any four-segment device bundle. Nothing in the
-// production path calls this function, so an audit that greps for
-// callers finds none, and CONCEPT.md described it as the subscription
-// until that was corrected.
+// The orphan sweep opens a go-hamqtt snapshot window (see
+// collectRetainedConfigs in the coordinator) over `<prefix>/+/+/config`
+// and `<prefix>/+/+/+/config`, which is wider: it also replays any
+// four-segment device bundle. Nothing in the production path calls this
+// function.
 //
 // What it is instead is the one machine-readable statement of the
 // *form* this daemon publishes in: exactly five segments, ending in
 // `config`. Three tests hold the real renderers to it —
 // TestConfigFilterMatchesEveryConfigTopic here and in the coordinator's
 // surface invariants, and TestHamqttBundleWouldBeInvisibleToItsOwnReconcile,
-// which records the other half of measurement finding F5: a device
-// bundle is four segments and would fall outside this form entirely.
-// Retyping "<prefix>/+/+/+/config" in each of them would be a third and
-// fourth spelling of a shape the sweep's rebuild step
-// ([ConfigTopicFor]) also depends on, which is the kind of untied twin
-// this file already has a story about.
-//
-// So: keep it, do not subscribe to it, and if the published form ever
-// gains a fourth segment or a bundle, change it here and read what
-// fails.
+// which records that a device bundle, at four segments, falls outside
+// this form entirely (CONCEPT.md §6.6). [ConfigTopicFor] rebuilds a
+// topic in the same form. If the published form ever changes, change it
+// here and read what fails.
 func (d *Discovery) ConfigFilter() string {
 	return d.baseTopic + "/+/+/+/config"
 }
@@ -192,7 +180,7 @@ type Claims struct {
 // unclaimed are the configs that carry this daemon's shape, were not
 // published by this process, and whose class *has* reported: a leftover
 // from an earlier run whose catalogue differed, or a sibling console's
-// live entity. The two are indistinguishable — that is the finding — so
+// live entity. The two are indistinguishable, so
 // neither is touched and the caller reports them, with the advice that
 // an operator who runs no second console can clear them by hand.
 //

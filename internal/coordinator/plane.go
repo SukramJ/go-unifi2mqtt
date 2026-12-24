@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -16,79 +16,57 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 )
 
-// The go-hamqtt publishing planes — ADR 0070 phase 9, step 5.
+// The go-hamqtt publishing planes.
 //
-// Three of this daemon's four planes now go out through
+// Three of this daemon's four planes go out through
 // sukramj.dev/go-hamqtt's publisher package: entity state
 // ([hapub.StatePublisher]), the bridge's own birth/death marker and the
 // orphan sweep ([hapub.Runtime]), and the inbound command tree
-// ([hapub.CommandRouter]). Discovery configs still go out through this
-// package's own [publisher.publishConfig] in the per-entity form; the
-// device bundle is step 6.
+// ([hapub.CommandRouter]). Discovery configs go out through this
+// package's own [publisher.publishConfig], one retained config per
+// entity; CONCEPT.md §6.6 says why they are not device bundles.
 //
 // # Every QoS is stated
 //
-// [hapub.QoS]'s zero value is [hapub.QoSUnset] and every runtime type in
-// that package resolves it to **QoS 1**. This is the one bridge in the
-// programme that does not publish everything at one level — measurement
-// §2.6 read 315 discovery configs and 5 availability markers at QoS 1
-// and 317 state publishes at QoS **0**, off the transport call — so an
-// omitted field here would not have been "unchanged", it would have
-// moved 317 messages per pinned run onto a different delivery guarantee
-// with a broker capture as the only evidence. Deliberate QoS 0 is the
-// [hapub.QoSAtMostOnce] sentinel (0x80), which is outside the wire's
-// 0-2 range precisely so that "unset" and "deliberately at most once"
-// cannot be written the same way.
+// This daemon publishes at two levels: discovery configs and the
+// availability marker at QoS 1, state at QoS 0. [hapub.QoS]'s zero value
+// is [hapub.QoSUnset], and what it resolves to depends on the plane: QoS
+// 1 in the runtime and the command router, QoS 0 for status objects and
+// pulses. An omitted field is therefore a level nobody wrote down, and
+// one that a change of encoding would move. Deliberate QoS 0 is the
+// [hapub.QoSAtMostOnce] sentinel (0x80), outside the wire's 0-2 range so
+// that "unset" and "deliberately at most once" cannot be written the
+// same way.
 //
-// The fourth field measurement F9 named, `AvailabilityConfig.QoS`, never
-// had a construction site on this bridge, and go-hamqtt v0.42.0 removed
-// `AvailabilityPublisher` with its config (go-hamqtt decision 71): this
-// daemon never built one. Its bridge level is the one retained
-// `<name>/connected` [hapub.Runtime] owns, and its device level is the
-// object's `online` status item, which the state plane writes.
+// There is no operator setting for QoS: the values below are
+// compile-time constants. The bridge level of availability is the one
+// retained `<name>/connected` that [hapub.Runtime] owns; the device
+// level is the object's `online` status item, which the state plane
+// writes.
 //
-// [hapub.QoSFromWire] (go-hamqtt v0.34.0) has nothing to convert here.
-// It exists because `QoS(cfg.MQTT.QoS)` reads correctly and is wrong
-// for exactly one input — 0 is [hapub.QoSUnset], which every
-// constructor resolves to QoS 1. This bridge exposes no operator knob
-// for QoS at all: the values below are compile-time constants, each
-// stated as a sentinel.
-//
-// Only the *publish* levels are measured. StateQoS and the discovery
-// and availability levels are read off recorded transport calls by
-// TestEveryPlanePublishReachesTheWireAtTheStatedQoS. CommandQoS is not
-// among them and cannot be: it is the QoS of a SUBSCRIBE, carried in
-// the subscription rather than in any publish, and the transports those
-// tests record are publish paths. No test on this bridge records a
-// subscribe's QoS anywhere. Its provenance is the value subscribeCommands
-// passed before this step, stated so the field reads as a decision
-// rather than a default — not as a measurement.
+// TestEveryPlanePublishReachesTheWireAtTheStatedQoS reads the publish
+// levels off recorded transport calls. CommandQoS is the QoS of a
+// SUBSCRIBE, which those transports do not record, so no test holds it.
 const (
 	// StateQoS is every status item, attributes and `<name>/info`
-	// publish: QoS 0, retained — and spec §4's QoS for everything. Preservation, not endorsement — the
-	// split is argued at internal/coordinator/discovery.go: a lost state
-	// value is corrected by the next poll, a lost config is not.
+	// publish: QoS 0, retained, as spec §4 has it. The next change or
+	// the next reconnect publishes the item again; a lost config has no
+	// such second chance, see discovery.go.
 	StateQoS = hapub.QoSAtMostOnce
 	// AvailabilityQoS is the bridge's retained `<name>/connected`,
 	// the Last Will derived from it, and the sweep's snapshot
 	// subscription — all of which [hapub.Config.QoS] governs together.
-	// QoS 1, matching what `publishRaw` passed before this step.
+	// QoS 1: one lost marker greys out every entity.
 	AvailabilityQoS = hapub.QoSAtLeastOnce
-	// CommandQoS is every inbound command subscription. QoS 1, matching
-	// what subscribeCommands passed before this step: a command dropped
-	// in transit is a button press that did nothing, with nothing
-	// anywhere to explain it.
+	// CommandQoS is every inbound command subscription. QoS 1: a
+	// command dropped in transit is a button press that did nothing,
+	// with nothing anywhere to explain it.
 	CommandQoS = hapub.QoSAtLeastOnce
-	// PulseQoS is [hapub.StateConfig.PulseQoS]. This daemon never calls
-	// [hapub.StatePublisher.Pulse] — it has no event plane — so the
-	// field is inert, and it is stated anyway because it is the one
-	// field in that package whose default is QoS 0 rather than QoS 1:
-	// a plane that states StateQoS and leaves this one alone is saying
-	// nothing about its pulses, and go-hamqtt v0.34.0 says so out loud
-	// at construction (`publisher.state.pulse_qos_unstated`). Equal to
-	// StateQoS by intent, not by coincidence: if this bridge ever grows
-	// a pulse it belongs on the same guarantee as every other state
-	// publish.
+	// PulseQoS is [hapub.StateConfig.PulseQoS], the level of the one
+	// event this daemon publishes, `<name>/status/bridge/error`. Stated
+	// although QoS 0 is the field's default: a plane that states its
+	// StateQoS and leaves this one alone gets the warning
+	// `publisher.state.pulse_qos_unstated` at construction.
 	PulseQoS = StateQoS
 )
 
@@ -96,22 +74,20 @@ const (
 //
 // A method rather than a literal at the composition root, because a
 // second copy is how a daemon and its tests end up configured
-// differently — go-mtec2mqtt found exactly that with a mutation:
-// dropping LegacyEntityTopics from its main package was caught by
-// nothing, because every fixture carried its own copy.
+// differently.
 //
 // [hapub.Config.Layout] is stated and [hapub.Config.StatusTopic] is
 // not: with a layout in hand the runtime derives the status topic from
 // [hatopic.Layout.Bridge] and refuses a StatusTopic that disagrees with
-// it, so the will, the announcements and all 315 configs' availability
-// lists are one string by construction rather than by convention.
+// it, so the will, the announcements and every config's availability
+// list are one string by construction rather than by convention.
 func (c *Coordinator) RuntimeConfig(log *slog.Logger) hapub.Config {
 	return hapub.Config{
 		Prefix: c.cfg.HASSBaseTopic,
 		// Empty is go-hamqtt's default, homeassistant/status: Home
-		// Assistant's default birth topic whatever the discovery prefix
-		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
-		// changed it in the MQTT integration.
+		// Assistant's default birth topic whatever the discovery prefix.
+		// HASS_BIRTH_TOPIC only when the operator changed it in the MQTT
+		// integration.
 		BirthTopic:         c.cfg.HASSBirthTopic,
 		Layout:             hass.NewLayout(c),
 		QoS:                AvailabilityQoS,
@@ -176,19 +152,15 @@ func newCommandRouter(ctx context.Context, tr hapub.Transport, log *slog.Logger)
 // [Coordinator.SetSubscriber] exist because the MQTT client needs the
 // Last Will before it is built and the will is the runtime's own
 // statement, so the runtime — and therefore its transport — has to
-// exist before the client does. Resolving per call is this daemon's
-// answer to the ordering knot the sibling bridges solved with a
-// mutex-guarded deferred transport; the indirection already existed
-// here.
+// exist before the client does.
 type planePublisher struct{ c *Coordinator }
 
 // Publish routes the bridge's availability marker around the circuit
 // breaker and everything else through it.
 //
 // The asymmetry is deliberate and it closes a self-locking circle.
-// [mqtt.Breaker] no longer counts [mqtt.ErrNotConnected] (go-mqtt
-// v1.9.0), but it still counts [mqtt.ErrConnectionLost] and
-// [mqtt.ErrAckTimeout] (the publishes a connection drop cuts off, and a
+// [mqtt.Breaker] does not count [mqtt.ErrNotConnected], but it counts
+// [mqtt.ErrConnectionLost] and [mqtt.ErrAckTimeout] (the publishes a connection drop cuts off, and a
 // degraded broker before it), so a drop can still leave the circuit
 // open — and the first thing a reconnected daemon does is announce its
 // `connected` level. Behind the breaker that announcement fails fast with ErrCircuitOpen,
@@ -257,10 +229,8 @@ func (s planeSubscriber) Unsubscribe(ctx context.Context, filter string) error {
 
 // planeTransport is the [hapub.Transport] all three planes ride.
 //
-// Built through the shipped adapter rather than by hand: the byte-wise
-// QoS translation and the message shim are the fifteen lines ADR 0070
-// counted four times over in this family, and the interesting one is
-// exactly the QoS.
+// Built through the shipped adapter rather than by hand, so the
+// byte-wise QoS translation and the message shim are go-hamqtt's.
 func (c *Coordinator) planeTransport() hapub.Transport {
 	return hagomqtt.Split(planePublisher{c}, planeSubscriber{c})
 }

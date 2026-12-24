@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package model holds the API-neutral domain types the rest of the
 // daemon works with.
@@ -56,12 +56,9 @@ type DeviceState string
 // eleventh, [DeviceUnknown], is this project's catch-all.
 //
 // Anything that needs the *whole* vocabulary must read it from
-// [AllDeviceStates] rather than retyping it. A transcription of this
-// block went into a Home Assistant discovery test as ten values —
-// [DeviceGettingReady] was dropped — and that test existed to prove
-// the `reachable` sensor's value_template covers every value the state
-// topic can carry. A totality proof over an incomplete domain proves
-// nothing, and nothing said so.
+// [AllDeviceStates] rather than retyping it: a totality check over an
+// incomplete list — the `reachable` sensor's value_template has one —
+// proves nothing, and nothing says so.
 const (
 	DeviceOnline                DeviceState = "ONLINE"
 	DeviceOffline               DeviceState = "OFFLINE"
@@ -163,7 +160,7 @@ type Device struct {
 // DeviceDetail is what the classic API's `/stat/device` adds to a
 // device the Integration API already described. It lives here rather
 // than in internal/unifi/classic because internal/unifi consumes it and
-// classic imports internal/unifi's model, not the other way round.
+// classic imports internal/unifi, not the other way round.
 type DeviceDetail struct {
 	// PortPowerW is PoE draw in watts, keyed by port index, and holds
 	// an entry only for a port actually delivering power.
@@ -215,7 +212,7 @@ type PoEState struct {
 	Enabled bool
 	// Standard is "802.3af" | "802.3at" | "802.3bt".
 	Standard string
-	// Type is the PoE class, 1..4.
+	// Type is the 802.3 PoE type, 1..4.
 	Type int
 	// State is UP | DOWN | LIMITED | UNKNOWN.
 	State string
@@ -234,8 +231,9 @@ type Radio struct {
 	ChannelWidth int
 	// Standard is 802.11a/b/g/n/ac/ax/be.
 	Standard string
-	// TxRetriesPct comes from the statistics endpoint, not from the
-	// device itself, and is merged in by the facade.
+	// TxRetriesPct is not filled for a radio of the device response:
+	// the value is in the statistics response, as
+	// [DeviceStats.RadioTxRetry].
 	TxRetriesPct float64
 }
 
@@ -255,8 +253,8 @@ const (
 //
 // The Integration API is deliberately sparse here: it returns only
 // type, id, name, connectedAt, ipAddress, macAddress, uplinkDeviceId
-// and access. Everything from Hostname downwards needs the classic
-// layer; Network and VLAN are derived locally from the network
+// and access. Hostname, SSID, SignalDBm, LastSeen and Blocked need the
+// classic layer; Network and VLAN are derived locally from the network
 // catalogue (CONCEPT.md §2.2).
 type Client struct {
 	// MAC is empty for VPN and Teleport clients — they have no hardware

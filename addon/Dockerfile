@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 # Home Assistant add-on Dockerfile (local-build FALLBACK path).
 #
 # PREFERRED PATH: do not build this file at all. Instead let the Supervisor
@@ -29,7 +30,7 @@
 # BUILD_FROM (the per-arch HA base image) is consumed by the runtime stage's
 # `FROM ${BUILD_FROM}`. An ARG used in a FROM must be declared *before the first
 # FROM* to be a global build arg; declaring it only next to the runtime FROM
-# leaves it blank. The Supervisor (and addon-image.yml) supply it per arch.
+# leaves it blank. addon-image.yml supplies it per arch.
 ARG BUILD_FROM
 
 # ---------- Stage 1: build the Go binary ----------
@@ -66,8 +67,9 @@ FROM ${BUILD_FROM}
 COPY --from=builder /out/unifi2mqtt /usr/bin/unifi2mqtt
 
 # The daemon needs no writable working directory — every setting arrives
-# through UNIFI_* env from run.sh.
+# through UNIFI_* env from run.sh. /app holds the licence and the notices.
 WORKDIR /app
+COPY --from=builder /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
 
 # Add-on entrypoint: reads /data/options.json and exec's the daemon.
 COPY script/run.sh /run.sh
@@ -76,8 +78,8 @@ RUN chmod +x /run.sh
 # Diagnostic web UI served through Ingress.
 EXPOSE 8080
 
-# Add-on image labels (BUILD_ARCH / BUILD_VERSION are injected by the
-# Supervisor build; defaults keep manual builds from failing).
+# Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
+# defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION=3.4.0
 LABEL \

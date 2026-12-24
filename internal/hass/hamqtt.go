@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -17,25 +17,22 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
 
-// The go-hamqtt rendering path — ADR 0070 phase 9, step 4.
+// The go-hamqtt rendering path.
 //
-// This file is a second, parallel way to produce the same discovery
-// payloads [Discovery.Device], [Discovery.Client], [Discovery.Health],
+// This file is a second way to produce the discovery payloads that
+// [Discovery.Device], [Discovery.Client], [Discovery.Health],
 // [Discovery.DeviceControls], [Discovery.ClientControls] and
-// [Discovery.WLANControl] already produce: the fleet is described as
-// go-hamqtt [hamodel.Device] values carrying [hamodel.Entity] values,
-// and the JSON comes out of go-hamqtt's renderer rather than out of
-// this package's struct literals.
+// [Discovery.WLANControl] produce: the fleet is described as go-hamqtt
+// [hamodel.Device] values carrying [hamodel.Entity] values, and the JSON
+// comes out of go-hamqtt's renderer rather than out of this package's
+// struct literals.
 //
-// **Nothing here is wired.** No publish path, no coordinator call site
-// and no MQTT bootstrap reaches it; the only callers are tests, and
-// [Discovery] has no transport of its own to reach a broker with. It
-// exists to answer one question at zero risk — can the shared model
-// reproduce this bridge's published bytes? — before step 6 asks it
-// irreversibly, when getting the answer wrong costs a device its whole
-// entity set with one WARNING line and nothing on the wire.
+// **The daemon does not publish through it.** What the runtime uses from
+// here is the topic layout ([NewLayout]); the renderers are called by
+// tests only, which hold the two paths to the same bytes. That keeps the
+// shared model usable for this bridge while CONCEPT.md §6.6 is open.
 //
-// Four library settings would each be a silent mass diff, so each is
+// Four library settings would each change every payload, so each is
 // stated once, here, rather than left to a zero value:
 //
 //   - [discovery.StatusObjectEncoding]. The zero [discovery.Encoding]
@@ -43,25 +40,19 @@ import (
 //     `value_template: {{ value_json.value }}` to every entity that
 //     reads a topic. This bridge publishes mqtt-smarthome status
 //     objects, so the envelope template would break every
-//     state-reading entity at once — and it would look like a
-//     formatting detail in review.
+//     state-reading entity at once.
 //   - [HamqttOrigin]. [discovery.RenderComponent] stamps an `origin`
-//     block whenever the origin has a name. Until measurement F7 was
-//     fixed this bridge published none and the render passed a zero
-//     origin to match; it now publishes one on all 315 configs, because
-//     [discovery.Validate] refuses a *bundle* without `origin.name` and
-//     a refused bundle publishes no entities at all.
+//     block whenever the origin has a name, and [discovery.Validate]
+//     refuses a *bundle* without `origin.name`.
 //   - [hamqttContext.NodeID], [hamqttContext.UniqueID] and
 //     [hamqttContext.ObjectID] — see each method.
-//   - [hamqttContext.Availability], which is the whole of F8: the
-//     shape the library defaults to is right, the device slot it
-//     derives is not.
+//   - [hamqttContext.Availability]: the shape the library defaults to
+//     is right, the device slot it derives is not.
 //
-// What this file does NOT do: it does not classify, enrich or decide
-// anything. Every unit, device class, icon, payload and topic comes
-// from the same spec tables and the same [Topics] implementation the
-// shipped builders use. The experiment is about rendering, and a
-// re-derived catalogue would be measuring the transcription instead.
+// This file does not classify, enrich or decide anything. Every unit,
+// device class, icon, payload and topic comes from the same spec tables
+// and the same [Topics] implementation the shipped builders use; with a
+// second catalogue the comparison would measure the transcription.
 
 // hamqttNamespace is the unique-id namespace go-hamqtt would prefix
 // with if [hamqttContext.UniqueID] were not overridden. It is stated so
@@ -80,15 +71,14 @@ func HamqttOrigin() discovery.Origin { return discovery.Origin{Name: OriginName}
 // three identity strings are composed by three different rules that the
 // library resolves at different moments: the unique id at render time,
 // the entity-id seed at render time through [hamqttContext.ObjectID],
-// and the object-id topic segment at retraction time from
-// [hamodel.Entity.Key]. A struct holding finished strings would let the
-// three drift apart, which is the exact failure F5 describes.
+// and the object-id topic segment from [hamodel.Entity.Key]. A struct
+// holding finished strings would let the three drift apart.
 type hamqttEntity struct {
 	hamodel.Basic
 
 	// uidBase and uidKey compose the unique id as
-	// "<uidBase>_<uidKey>". They are separate because on 21 of the 315
-	// published configs the unique id is NOT "<node_id>_<object_id>":
+	// "<uidBase>_<uidKey>". They are separate because the unique id is
+	// not always "<node_id>_<object_id>":
 	// the client ip and signal sensors key on "client_ip"/"client_signal"
 	// while their topic segment is "ip"/"signal", and an SSID switch
 	// lives on the site node while its id is namespaced under
@@ -100,8 +90,7 @@ type hamqttEntity struct {
 	// [entityIDSeed] does — collapseTokens(slugify(name)+"_"+slugify(key)).
 	// The seed is a *composition*, not a normaliser applied to one
 	// string, which is why go-hamqtt's topic.Slug cannot stand in for it
-	// however it is configured (measurement F4, decided at step 2:
-	// this bridge keeps its own normalisers).
+	// however it is configured.
 	seedName string
 	seedKey  string
 
@@ -125,9 +114,8 @@ func (e *hamqttEntity) BuildDiscovery(_ discovery.Context, comp *discovery.Compo
 //
 // It delegates to the same [Topics] implementation the shipped builders
 // point their configs at, and composes no string of its own beyond
-// joining a slot's path. That is deliberate: F10 counted 22 places in
-// this tree that compose an MQTT topic, and a Layout that re-formatted
-// "<name>/status/<site>/device/<mac>/<key>" would be one more —
+// joining a slot's path. That is deliberate: a Layout that re-formatted
+// "<name>/status/<site>/device/<mac>/<key>" would be a second spelling —
 // agreeing today and free to drift tomorrow, with the symptom being
 // entities that stay "unknown" forever and nothing in any log.
 //
@@ -246,21 +234,19 @@ var _ discovery.Context = hamqttContext{}
 // NodeID implements [discovery.Context]: the device identifier
 // verbatim.
 //
-// It matters for step 6 and for nothing else today.
-// publisher.SupersededTopics keys the retraction of the per-entity
-// configs on discovery.Bundle.NodeID, and this bridge publishes
-// <prefix>/<platform>/<device.identifiers[0]>/<object_id>/config on
-// 315 of 315 configs — so a node id that is anything other than the
-// device identifier retracts nothing at all.
+// publisher.SupersededTopics keys the retraction of per-entity configs
+// on discovery.Bundle.NodeID, and this bridge publishes
+// <prefix>/<platform>/<device.identifiers[0]>/<object_id>/config — so a
+// node id that is anything other than the device identifier would retract
+// nothing at all.
 //
 // go-hamqtt's own discovery.NodeID is topic.Slug(dev.UID()), which
-// reproduces the identifier for every device in this fleet, because
-// every identifier this bridge composes is already lower-case ASCII
-// with "_" and "-". The override is therefore a guard rather than a
-// correction, and TestHamqttNodeIDIsTheDeviceIdentifier says so in both
-// directions: it asserts the default agrees on all nine devices *and*
-// that the two differ on an identifier that is not already slug-shaped,
-// so the premise cannot rot silently.
+// reproduces every identifier this bridge composes, because they are
+// lower-case ASCII with "_" and "-". The override is therefore a guard
+// rather than a correction, and TestHamqttNodeIDIsTheDeviceIdentifier
+// holds both directions: the default agrees on every device of the
+// fixture, and the two differ on an identifier that is not already
+// slug-shaped.
 func (c hamqttContext) NodeID(dev *hamodel.Device) string {
 	if dev == nil {
 		return ""
@@ -273,9 +259,8 @@ func (c hamqttContext) NodeID(dev *hamodel.Device) string {
 // Home Assistant keys the entity registry on (domain, platform,
 // unique_id) and has no migration path, so this is the one string that
 // may never move. The library's own UniqueID would compose
-// "<namespace>_<slug(uid)>_<slug(key)>", which is right for the 294
-// configs where the unique id is "<node_id>_<object_id>" and wrong for
-// the 21 where it is not.
+// "<namespace>_<slug(uid)>_<slug(key)>", which is right only where the
+// unique id is "<node_id>_<object_id>".
 func (c hamqttContext) UniqueID(_ *hamodel.Device, e hamodel.Entity) string {
 	ent, ok := e.(*hamqttEntity)
 	if !ok {
@@ -287,15 +272,14 @@ func (c hamqttContext) UniqueID(_ *hamodel.Device, e hamodel.Entity) string {
 // ObjectID implements [discovery.Context]: the entity-id seed, through
 // this package's own [entityIDSeed].
 //
-// This is measurement F4, decided in writing at step 2: the bridge
-// keeps slugify and collapseTokens. Two properties make the library's
-// topic.Slug unusable however it is wired in. It transliterates "ä" as
-// "ae" where Home Assistant's own slugify — and therefore this package
-// — strips the diaeresis, and it preserves a hyphen this package folds;
-// 9 of 13 measured device names diverge. And the seed is a
-// *composition*: collapseTokens runs over the joined string and drops a
-// token repeating the one before it, so no per-string normaliser
-// reproduces it, for ASCII names either.
+// The bridge keeps slugify and collapseTokens. Two properties make the
+// library's topic.Slug unusable however it is wired in. It
+// transliterates "ä" as "ae" where Home Assistant's own slugify — and
+// therefore this package — strips the diaeresis, and it preserves a
+// hyphen this package folds. And the seed is a *composition*:
+// collapseTokens runs over the joined string and drops a token repeating
+// the one before it, so no per-string normaliser reproduces it, for
+// ASCII names either.
 //
 // It is called with the display-name seed and the key seed the shipped
 // builder uses, which for an SSID switch is the literal "unifi_wlan"
@@ -309,8 +293,7 @@ func (c hamqttContext) ObjectID(_ *hamodel.Device, e hamodel.Entity) string {
 	return entityIDSeed(ent.seedName, ent.seedKey)
 }
 
-// Availability implements [discovery.Context], and is the whole of
-// measurement F8.
+// Availability implements [discovery.Context].
 //
 // The library's shape is already right — a list, mode "all", resolved
 // per entity from [hamodel.Description.Availability], and under a
@@ -446,9 +429,9 @@ func (d *Discovery) RenderHamqtt(f HamqttFleet) ([]HamqttComponent, error) {
 	return out, nil
 }
 
-// HamqttBundles renders the fleet as device bundles — the form step 6
-// would publish — so [discovery.Validate] has something to judge.
-// Nothing publishes the result.
+// HamqttBundles renders the fleet as device bundles, so
+// [discovery.Validate] has something to judge. Nothing publishes the
+// result (CONCEPT.md §6.6).
 //
 // Components of one device identity that arrive with two different
 // device blocks are merged onto the first one seen, and the conflict is
@@ -486,14 +469,12 @@ func (d *Discovery) HamqttBundles(f HamqttFleet, origin discovery.Origin) ([]*di
 // HamqttDeviceBlockConflicts reports device identities that this bridge
 // announces under more than one device block.
 //
-// It must return nothing. There used to be one — the site device was
-// "UniFi Site <Site.Name>" on its seven health entities and "UniFi Site
-// <Site.Internal>" on every SSID switch, so "unifi_site_default"
-// carried two different `name` values. Per-entity that is only
-// last-write-wins in Home Assistant's device registry; a bundle has
-// exactly one device block, so one of the two would have won by
-// collection order. F14 made both read [Discovery.siteDeviceInfo]; this
-// is the assertion that they still do.
+// It must return nothing. Per entity, two device blocks for one identity
+// are last-write-wins in Home Assistant's device registry; a bundle has
+// exactly one device block, so one of the two would win by collection
+// order. The site device is the case to watch: its health entities and
+// its SSID switches both read [Discovery.siteDeviceInfo], and this is
+// the assertion that they do.
 func (d *Discovery) HamqttDeviceBlockConflicts(f HamqttFleet) map[string][]string {
 	groups := d.hamqttGroups(f)
 	names := map[string][]string{}
@@ -819,8 +800,7 @@ func (d *Discovery) hamqttClientSensor(key, suffix, deviceName string, s spec) *
 	return &hamqttEntity{
 		// The component key is the topic's object-id segment, which
 		// for these two sensors is NOT the unique id's suffix —
-		// "ip" against "client_ip". That is 2 of the 21 configs F5
-		// names, and getting it wrong retracts nothing at step 6.
+		// "ip" against "client_ip".
 		EntityKey:      suffix,
 		EntityPlatform: hacatalog.Platform(s.platform),
 		Description: hamodel.Description{
@@ -883,14 +863,12 @@ func (d *Discovery) hamqttHealthGroup() *hamqttGroup {
 }
 
 func (d *Discovery) hamqttWLANGroup(w *model.WLAN) *hamqttGroup {
-	// The same block the health plane uses. Before F14 these two
-	// composed the site's name from two different fields.
+	// The same block the health plane uses.
 	info := d.siteDeviceInfo()
 	e := &hamqttEntity{
 		// The SSID switch lives on the *site* node with a
 		// "wlan_<id>" object-id segment while its unique id is
-		// namespaced under "unifi_wlan_<id>". Those are 2 of the 21
-		// configs where unique_id != "<node_id>_<object_id>".
+		// namespaced under "unifi_wlan_<id>".
 		EntityKey:      "wlan_" + w.ID,
 		EntityPlatform: hacatalog.PlatformSwitch,
 		Description: hamodel.Description{

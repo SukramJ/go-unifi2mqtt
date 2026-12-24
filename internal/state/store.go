@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package state holds a snapshot of what the daemon last read from the
 // console, so the optional web UI can render it without issuing its own

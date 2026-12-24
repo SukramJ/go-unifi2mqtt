@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -35,9 +35,10 @@ const (
 
 // names maps a stable entity key to its display name per language.
 //
-// The keys are exactly the topic suffixes from internal/coordinator —
-// that is deliberate. One key means one lookup, so a renamed topic
-// cannot silently drift away from its translation and its unique_id.
+// Most keys are the topic suffixes from internal/coordinator, so one
+// key is the topic, the unique_id component and the translation lookup.
+// Where they differ — the parameterised port and radio names, the client
+// sensors — the spec's nameKey says which entry applies.
 var names = map[string]map[string]string{
 	// --- device ---
 	"state": {

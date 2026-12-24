@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 SukramJ
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 #
 # Capture UniFi Network Integration API responses as test fixtures.
 #
 # The decoders in internal/unifi/integration are anchored to golden JSON
-# under internal/unifi/integration/testdata/. Those files ship
-# hand-written against the published OpenAPI schema; this script
-# replaces them with real output from your own console, which is the
-# stronger anchor.
+# under internal/unifi/integration/testdata/. Those files are
+# hand-written against the console's OpenAPI schema; this script writes
+# real output from your own console, to check their shape against. The
+# tests assert the values of the hand-written files, so a capture goes
+# beside them (OUT_DIR) or the tests change with it.
 #
-# Everything identifying is redacted on the way out — MAC addresses, IP
-# addresses, hostnames, SSIDs, serial numbers and UUIDs are replaced
-# with synthetic values from the documentation ranges (RFC 5737 /
-# RFC 7042). The mapping is consistent within a run, so relationships
-# survive: a device's uplinkDeviceId still points at the right device,
-# and a client's IP still falls inside its network's subnet. Without
-# that property the fixtures would decode fine but exercise none of the
-# resolution logic.
+# Identifying values are redacted on the way out — MAC addresses, IP
+# addresses, names (SSIDs included), serial numbers and UUIDs are
+# replaced with synthetic values, addresses with ones from the
+# documentation ranges (RFC 5737 / RFC 7042). The mapping is consistent
+# within a run, so a device's uplinkDeviceId still points at the right
+# device. Only three documentation subnets exist: with more than three
+# subnets on the console, several of them share one.
+#
+# Read the output before committing it: a field this script does not know
+# passes through unchanged. The per-network detail responses, which carry
+# the subnets, are not captured.
 #
 # Usage:
 #     UNIFI_HOST=192.168.1.1 UNIFI_API_KEY=... script/capture-fixtures.sh
@@ -80,7 +84,7 @@ for candidate in /proxy/network/integration /integration; do
 		break
 	fi
 done
-[ -n "$PREFIX" ] || die "no Integration API found at ${BASE} (needs UniFi Network 10.5+)"
+[ -n "$PREFIX" ] || die "no Integration API found at ${BASE} (verified against UniFi Network 10.5 and newer)"
 info "API prefix: ${PREFIX}"
 
 fetch "${PREFIX}/v1/info" info.json

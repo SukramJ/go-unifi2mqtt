@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -332,13 +332,9 @@ func TestAnUnpublishedConfigIsNeverAnOrphan(t *testing.T) {
 // nested *under* the first one's: root "unifi/kitchen" against
 // stubTopics' "unifi".
 //
-// This is not a hypothetical shape. A review of go-homeconnect2mqtt
-// measured exactly it: its ownership predicate asked whether a payload's
-// topic sat under the instance's own MQTT root, and an instance rooted
-// at `homeconnect` therefore claimed every component of one rooted at
-// `homeconnect/kitchen`, because "homeconnect/kitchen/…" starts with
-// "homeconnect/". Driven over the real catalogue, 687 of 687 configs
-// were accepted and 510 live components tombstoned.
+// An ownership predicate that asks whether a payload's topic sits under
+// the instance's own MQTT root claims every config of such a nested
+// instance, because "unifi/kitchen/…" starts with "unifi/".
 type nestedTopics struct{}
 
 func (nestedTopics) DeviceTopic(mac model.MAC, key string) string {
@@ -385,8 +381,8 @@ func (nestedTopics) SmartHome() hatopic.SmartHome {
 // the shape half, and a shape half written as "does this payload's
 // availability topic sit under my root" would answer *true* for every
 // config of the nested instance — the outer root is a prefix of the
-// inner one. Exact equality is what keeps the shape half from being the
-// homeconnect predicate in a different package.
+// inner one. Exact equality is what keeps the shape half from claiming the
+// nested instance's configs.
 //
 // The second assertion is the point of the test: it demonstrates that
 // the prefix form would have accepted these very payloads, so a future

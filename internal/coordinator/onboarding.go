@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -27,7 +27,7 @@ import (
 // radios and what the bridge makes of each, the classic layer's
 // capabilities, and the clients as counts by kind; the learn recording
 // follows the same values from poll to poll. Clients appear as counts
-// only, never by name, address or MAC (owner decision 2026-12-19). It
+// only, never by name, address or MAC. It
 // satisfies go-bridgeui's Onboarding.
 type Onboarding struct {
 	c *Coordinator

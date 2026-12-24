@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -31,7 +31,7 @@ type clientEntity struct {
 // Only entities backed by data the Integration API actually returns are
 // created. Signal strength and the blocked switch need the classic
 // layer; announcing them regardless would produce entities that stay
-// unavailable forever (CONCEPT.md §2.2).
+// at "unknown" forever (CONCEPT.md §2.2).
 func (d *Discovery) Client(cl *model.Client, opts ClientOptions) ([]Entry, error) {
 	key := cl.Key()
 	if key == "" {
@@ -157,7 +157,7 @@ func (d *Discovery) clientDeviceInfo(cl *model.Client) deviceInfo {
 		Identifiers: []string{clientDeviceID(cl.Key())},
 		Name:        cl.Name,
 		// No Manufacturer: it is unknown for a network client, and
-		// deviceInfo omits the key rather than publishing "" (F15).
+		// deviceInfo omits the key rather than publishing "".
 	}
 	if !cl.MAC.IsZero() {
 		info.Connections = [][]string{{"mac", cl.MAC.Colon()}}

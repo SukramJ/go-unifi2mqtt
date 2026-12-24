@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package integration_test
 
@@ -26,7 +26,7 @@ import (
 
 const (
 	testAPIKey = "test-api-key"
-	siteID     = "88f7af54-98f8-306a-a1c7-c9349722b1f6"
+	siteID     = "55555555-5555-4555-8555-555555555555"
 	// osPrefix is the UniFi OS layout every current console uses.
 	osPrefix = "/proxy/network/integration"
 )
@@ -104,7 +104,7 @@ func networkRoutes() map[string]string {
 	return map[string]string{
 		osPrefix + "/v1/info": "info.json",
 		sitePath("/networks"): "networks.json",
-		sitePath("/networks/n1111111-1111-4111-8111-111111111111"): "network_default.json",
+		sitePath("/networks/e1111111-1111-4111-8111-111111111111"): "network_default.json",
 		sitePath("/networks/n2222222-2222-4222-8222-222222222222"): "network_iot.json",
 		sitePath("/networks/n3333333-3333-4333-8333-333333333333"): "network_legacy_vlan.json",
 	}
@@ -170,7 +170,7 @@ func TestProbeStopsOnUnauthorized(t *testing.T) {
 	}
 }
 
-// A console too old for the Integration API 404s on both prefixes. The
+// A console without the Integration API 404s on both prefixes. The
 // error has to say so rather than surfacing a bare 404.
 func TestProbeReportsMissingAPI(t *testing.T) {
 	t.Parallel()

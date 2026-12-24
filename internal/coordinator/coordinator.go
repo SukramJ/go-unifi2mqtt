@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package coordinator orchestrates the UniFi → MQTT data flow.
 //
@@ -12,13 +12,16 @@
 //
 //	devices  60 s   state, firmware, update available
 //	stats    60 s   CPU, memory, uptime, uplink rates (one call per device)
+//	clients  30 s   presence, IP, SSID, signal (with CLIENTS.ENABLE)
+//	health   60 s   site health and WAN values (with the classic layer)
 //	static    1 h   ports, radios, uplinks, network and WLAN catalogues
 //
-// Device details sit on the hourly loop because cabling and radio
-// configuration change rarely, while the per-device statistics that do
-// change constantly stay on the fast one. Polling everything on the
-// fast cadence would cost 1+2N requests per minute against a box that
-// also routes the household's traffic.
+// The periods are the defaults of the REFRESH_* settings. Device details
+// sit on the hourly loop because cabling and radio configuration change
+// rarely, while the per-device statistics that do change constantly stay
+// on the fast one. Polling everything on the fast cadence would cost
+// 1+2N requests per minute against a box that also routes the
+// household's traffic.
 package coordinator
 
 import (
@@ -175,8 +178,7 @@ type Coordinator struct {
 	// (ports, radios, uplink), refreshed by the static loop and merged
 	// into every device publish.
 	details map[model.MAC]model.Device
-	// networks is the catalogue the client VLAN mapping resolves against
-	// (phase 4).
+	// networks is the catalogue the client VLAN mapping resolves against.
 	networks []model.Network
 	// seen tracks which devices have been published, so one that
 	// disappears can have its topics cleared instead of lingering.
@@ -246,7 +248,7 @@ type Coordinator struct {
 	// which looks like a working nudge and is not one.
 	nudgeStatic chan struct{}
 
-	// --- the go-hamqtt planes (ADR 0070 phase 9, step 5) ---
+	// --- the go-hamqtt planes (plane.go) ---
 
 	// direct is the publisher the bridge availability marker goes out
 	// through, deliberately not the circuit breaker the rest of the
@@ -260,13 +262,8 @@ type Coordinator struct {
 	// one *broker connection*, while the object would otherwise live for
 	// the process. A QoS 0 retraction to a dying socket returns nil (that
 	// only means Write+Flush returned), the memo records it done, and an
-	// in-process retry after the reconnect re-sends zero retractions and
-	// publishes anyway — which at step 6 is one device bundle landing in
-	// a tree still holding every per-entity config, refused by Home
-	// Assistant with a single `WARNING [mqtt.entity] Received a
-	// conflicting MQTT discovery message` and no entities. go-mtec2mqtt
-	// shipped that shape. Rebuilding here makes it unavailable to the
-	// step that would pay for it.
+	// in-process retry after the reconnect would not send it again. A new
+	// runtime per connection starts without that memory.
 	//
 	// The sweep's ownership evidence deliberately does NOT live in the
 	// runtime — it is [publisher.published], which survives the swap —
@@ -420,12 +417,10 @@ func (c *Coordinator) ha() *hapub.Runtime { return c.haRuntime.Load() }
 // this daemon's availability policy to mean anything.
 //
 // Returned as the runtime's own value rather than composed here: the
-// will topic, the birth, the death and the `availability` list of all
-// 315 discovery configs are then one string by construction. Two
-// sibling bridges in this programme configure a will whose topic no
-// published entity references, so the broker dutifully writes "offline"
-// on a crash and every entity stays available forever, showing the last
-// value it ever saw.
+// will topic, the birth, the death and the `availability` list of every
+// discovery config are then one string by construction. A will on a
+// topic no entity references would leave every entity available after a
+// crash, showing the last value it ever saw.
 func (c *Coordinator) Will() (hapub.Will, error) { return c.ha().Will() }
 
 // SetDirectPublisher names the publisher the bridge availability marker
@@ -563,16 +558,12 @@ func (c *Coordinator) resetPlanes() {
 // Opening the dedup gate is only half of a reconnect, and the half that
 // does nothing on its own. A broker that came back without its retained
 // store — a restart without persistence, a failover to a fresh node —
-// holds no discovery configs, and this daemon announces three of its
+// holds no discovery configs, and this daemon announces two of its
 // four classes *once*: client configs on a client's first sighting and
 // the site-health configs on the classic layer's first answer, neither
 // of which happens again while the daemon runs. Those entities would
 // never come back. The device and SSID configs would, but only on the
 // static loop's own hour-long cadence, which is why this also nudges it.
-//
-// go-homeconnect2mqtt measured exactly this at its own step 5: the gate
-// was open on the new connection and nothing walked through it, because
-// no hook fired on a *broker* reconnect.
 func (c *Coordinator) rediscoverOnReconnect() {
 	c.healthDiscovered.Store(false)
 	c.mu.Lock()
@@ -599,9 +590,10 @@ func (c *Coordinator) AnnounceOffline(ctx context.Context) {
 //
 // The loops are deliberately independent: a console that stops
 // answering the statistics endpoint must not stop device state from
-// being published. Only an unrecoverable condition — an invalid API key
-// — aborts, because retrying that forever would just hammer the console
-// while publishing nothing.
+// being published. Only an unrecoverable condition aborts — the console
+// refuses the credentials (401) or the permission (403), see [fatal] —
+// because retrying that forever would just hammer the console while
+// publishing nothing.
 func (c *Coordinator) Run(ctx context.Context) error {
 	c.primeStore()
 
@@ -773,10 +765,11 @@ func (c *Coordinator) loopWithNudge(
 	}
 }
 
-// fatal reports whether an error means retrying is pointless. An
-// invalid API key is the only such case today: it cannot fix itself,
-// and a loop retrying it forever publishes nothing while producing an
-// endless stream of failed requests.
+// fatal reports whether an error means retrying is pointless: the
+// console rejected the credentials, or the account behind them lacks a
+// permission. Neither fixes itself, and a loop retrying it forever
+// publishes nothing while producing an endless stream of failed
+// requests.
 func fatal(err error) bool {
 	return errors.Is(err, unifi.ErrUnauthorized) || errors.Is(err, unifi.ErrForbidden)
 }
@@ -918,9 +911,8 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 // no longer reported, so one that returns republishes its full state
 // instead of being suppressed against a stale memory.
 //
-// The retained topics themselves are left in place here; removing them
-// is discovery's job in phase 3, where the config topic that created
-// the entity is also cleared.
+// The retained state topics are left in place; [Coordinator.forgetDiscovery]
+// clears the config topics that created the entities.
 func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bool) {
 	c.mu.Lock()
 	var gone []model.MAC
@@ -943,7 +935,7 @@ func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bo
 			slog.String("mac", mac.Colon()), slog.Int("topics", len(dropped)))
 		// Removing the entities matters more than dropping the memory: a
 		// device that was decommissioned would otherwise leave a set of
-		// permanently unavailable entities in Home Assistant.
+		// entities in Home Assistant that nothing updates any more.
 		c.forgetDiscovery(ctx, mac)
 		c.mu.Lock()
 		delete(c.details, mac)
@@ -964,9 +956,9 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 
 	for i := range devices {
 		d := devices[i]
-		// An offline device answers with an empty sample, so the call is
-		// pure overhead — and publishing zeros would make Home Assistant
-		// draw a CPU drop to 0 rather than a gap.
+		// Statistics mean nothing for a device that is offline, and
+		// publishing zeros would make Home Assistant draw a CPU drop to 0
+		// rather than a gap.
 		if d.MAC.IsZero() || !d.State.IsOnline() {
 			continue
 		}
@@ -1015,8 +1007,8 @@ func (c *Coordinator) publishError(ctx context.Context, loop string, cause error
 	}
 }
 
-// Networks returns the cached network catalogue. Phase 4's client
-// filtering resolves VLANs against it.
+// Networks returns the cached network catalogue, which the client
+// filter resolves VLANs against.
 func (c *Coordinator) Networks() []model.Network {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

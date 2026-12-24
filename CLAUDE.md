@@ -17,14 +17,13 @@ discovery payloads; inbound HA commands (restart device, power-cycle a
 PoE port, block a client, …) are written back to the console.
 
 **Read [`CONCEPT.md`](./CONCEPT.md) before touching anything** — it is
-the implementation concept: API strategy, package layout, MQTT topic
-tree, HA entity model, client filtering, polling design and the phased
-roadmap. **1.0.0 is released** (phases 0–8): the daemon polls the
-console, publishes devices, ports, radios, the WLAN catalogue, filtered
+the design reference: API strategy, package layout, MQTT topic
+tree, HA entity model, client filtering and polling design. The daemon
+polls the console, publishes devices, ports, radios, the WLAN catalogue, filtered
 clients with presence detection and — with the optional classic layer —
 site health, per-client SSID/signal and PoE wattage, announces all of it
 to Home Assistant, accepts write-back commands, and serves a diagnostic
-web UI. Only the optional WebSocket accelerator (phase 9) remains.
+web UI.
 
 ## Key Characteristics
 
@@ -33,18 +32,20 @@ web UI. Only the optional WebSocket accelerator (phase 9) remains.
 - **License: MIT.** Every Go source file starts with:
   ```go
   // SPDX-License-Identifier: MIT
-  // Copyright (C) 2026 SukramJ
+  // Copyright (C) 2026 The go-unifi2mqtt Authors.
   ```
-  Note this differs from the sibling project `go-mtec2mqtt`, which is
-  LGPL-3.0-or-later because it derives from Christian Rödel's
-  `MTECmqtt`. Do **not** copy LGPL headers from there into this repo.
+  A file with a portion of another project names it on the second line;
+  [`docs/provenance.md`](./docs/provenance.md) has the rules and
+  `script/headercheck` checks them with the tests.
 - **Deployment**: one static binary (`CGO_ENABLED=0`), the `unifi2mqtt`
   daemon. Also ships as a Docker image (distroless runtime) and a Home
   Assistant add-on (`addon/`).
 - **Dependencies are deliberately minimal**: `golang.org/x/sync`
   (errgroup), `gopkg.in/yaml.v3`, `sukramj.dev/go-mqtt`
   (the shared MQTT client, MIT — MQTT 5.0 by default, 3.1.1 selectable
-  via `TCPConfig.ProtocolVersion`) and `github.com/SukramJ/go-bridgeui`
+  via `TCPConfig.ProtocolVersion`), `sukramj.dev/go-hamqtt` with
+  `sukramj.dev/go-ha-catalog` (publishing planes and Home Assistant's
+  vocabulary) and `github.com/SukramJ/go-bridgeui`
   (the dashboard every go-*2mqtt bridge embeds). The UniFi API clients are
   hand-rolled on `net/http` — no third-party UniFi SDK.
 - **Config**: YAML (`config-template.yaml` is the annotated reference),
@@ -63,17 +64,17 @@ internal/unifi/classic/  classic controller API client (cookie session + CSRF)
 internal/model/          API-neutral domain types (Site, Device, Client, Health)
 internal/coordinator/    orchestration: poll loops, command queue, reconcile
 internal/hass/           Home Assistant discovery payload builder
+internal/diag/           diagnostic reports: codes, guided steps, classifier, environment
 internal/state/          thread-safe live-value cache shared with the web UI
 internal/web/            go-bridgeui adapter: the store as the shared dashboard's contract (read-only), layout + labels (i18n/)
 internal/version/        build-info package (Version/Commit/BuildDate, ldflags)
 addon/                   Home Assistant add-on packaging (Dockerfile, config.yaml, DOCS.md)
-script/                  run.sh (add-on entrypoint), capture-fixtures.sh, extract-release-notes.sh
+script/                  run.sh (add-on entrypoint), capture-fixtures.sh, extract-release-notes.sh, headercheck/ (heads, notices, labels)
+docs/provenance.md       how files name their origin; where facts about UniFi come from
 config-template.yaml     annotated reference config
-CONCEPT.md               implementation concept — the design source of truth
-.github/workflows/       ci.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, dependabot-auto-merge.yml
+CONCEPT.md               design reference — the code cites its sections
+.github/workflows/       ci.yml, docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, dependabot-auto-merge.yml, issue-guard.yml
 ```
-
-Every package above exists as of phase 7.
 
 The MQTT transport is not part of this tree: it comes from the external
 `sukramj.dev/go-mqtt` module as a regular `go.mod` dependency,
@@ -94,7 +95,7 @@ make fmt-check      # fail if gofumpt would rewrite anything (CI gate)
 make lint           # golangci-lint run ./...
 make vuln           # govulncheck ./...
 make licenses       # go-licenses check, forbids GPL/AGPL/LGPL(reciprocal)/MPL deps
-make check          # vet + fmt-check + lint + test — the pre-commit/pre-push gate
+make check          # vet + fmt-check + lint + test — the local gate (no hook runs it)
 make docker         # build a tagged container image
 make release        # cross-compile linux/amd64, linux/arm64, darwin/arm64 archives into dist/
 make setup          # install gofumpt/goimports/golangci-lint/govulncheck/go-licenses + git hooks
@@ -108,7 +109,7 @@ etc. — no special test runner beyond `go test`.
 ## Code Conventions
 
 - **License header** on every `.go` file: `SPDX-License-Identifier: MIT`
-  + `Copyright (C) 2026 SukramJ`.
+  + `Copyright (C) 2026 The go-unifi2mqtt Authors.` (`AUTHORS`).
 - **No CGo** in the default build (`CGO_ENABLED=0`); CGo is only
   re-enabled transiently in CI/Makefile to get the race detector during
   `make test`.
@@ -130,9 +131,9 @@ etc. — no special test runner beyond `go test`.
 - **HTTP correctness is tested against golden fixtures**: UniFi API
   responses live as JSON under `internal/unifi/integration/testdata/`
   and are replayed via `httptest.Server`, so the decoders are anchored
-  without a live console. `script/capture-fixtures.sh` replaces them
-  with redacted output from a real console; see the testdata README for
-  the provenance rules.
+  without a live console. `script/capture-fixtures.sh` captures the same
+  responses, redacted, from a real console to compare with; the testdata
+  README says how the fixtures were written.
 - **Dependency licensing is enforced by tooling**, not just policy —
   `make licenses` (`go-licenses check --disallowed_types=forbidden,
   restricted,reciprocal`) blocks GPL/AGPL/LGPL/MPL-style dependencies
@@ -142,7 +143,7 @@ etc. — no special test runner beyond `go test`.
 - **Commit style**: Conventional Commits with a scope, e.g.
   `feat(unifi): add integration API device client`, `fix(addon): ...`,
   `chore(deps): ...`.
-- **Release bookkeeping — four files move together.** A version bump
+- **Release bookkeeping — five files move together.** A version bump
   touches `internal/version/version.go`, `addon/config.yaml` and the
   `BUILD_VERSION` default in `addon/Dockerfile`, and
   every `changelog.md` entry must ALWAYS be mirrored into
@@ -327,7 +328,7 @@ doubling.
 
 ---
 
-## Two Rules That Are Easy To Break
+## Rules That Are Easy To Break
 
 - **List endpoints are not detail endpoints.** `GET /networks` omits the
   subnets and `GET /devices` omits `uplink`/`interfaces`. Both fan out a
@@ -338,7 +339,7 @@ doubling.
   the localised `name` — which is how German entity_ids appear in a
   de-configured install. `object_id` is *not* published: the MQTT
   discovery schemas are `extra=REMOVE_EXTRA` and accept it on 0 of 32
-  platforms (HA 2026.9), so it is dropped on arrival, silently.
+  platforms (HA 2026.12), so it is dropped on arrival, silently.
 - **The add-on has four files that must agree** about its options:
   `config.yaml` options, `config.yaml` schema, `translations/{en,de}.yaml`
   and `script/run.sh`. Each disagreement fails differently and quietly;
@@ -361,11 +362,11 @@ doubling.
   in `internal/hass` — `TestIdentifiersAreStable` pins the exact strings,
   and `TestHomeAssistantIdentitiesAreThoseOf130` holds the whole fleet to
   the frozen 1.3.0 rendering (`testdata/frozen_v1.3.0_identity.json`).
-- **The MQTT command handler must never block.** It runs inline in the
-  client's read loop, the same goroutine that decodes acknowledgements
-  and feeds the keep-alive watchdog. It parses and enqueues, nothing
-  else — anything slower makes the watchdog declare a healthy
-  connection dead.
+- **The MQTT command handler must never block.** It runs on a worker of
+  go-hamqtt's command router, whose queue is bounded. It parses and
+  enqueues, nothing else — anything slower fills that queue, and the
+  router then refuses commands. The birth handler
+  (`watchHomeAssistant`) does run inline in the client's read loop.
 - **Retained commands are replays, not requests.** The broker
   re-delivers the last retained message per filter on every reconnect. A
   stale `mosquitto_pub -r` would otherwise power-cycle a real port on
@@ -394,13 +395,12 @@ doubling.
   process published that exact topic since it started** — a grow-only
   claim list (`hass.Claims`), which a retraction does not undo. The
   payload check (`unique_id` prefix **and** the bridge availability
-  topic) survives as the *shape* half and is documented as never again
-  sufficient on its own: two UniFi consoles bridged to one broker emit
+  topic) is only the *shape* half and never sufficient on its own: two UniFi consoles bridged to one broker emit
   byte-identical config topics, `unique_id`s, availability topics **and**
   state topics for the whole site plane, so no predicate over a payload
   can separate them and "looks like mine" deletes the neighbour's
   entities. The stated cost is that a config left by an *earlier run*
-  is no longer cleared either; it is logged once as
+  is not cleared either; it is logged once as
   `coordinator.reconcile_unclaimed` with the remedy.
   The one exception is the 2.x migration (`internal/coordinator/repoint.go`):
   a config in the **1.x** shape whose availability is exactly this name's
@@ -411,15 +411,13 @@ doubling.
 - **Discovery is per-entity, and that is a decision with a condition
   attached.** One retained config per entity at
   `homeassistant/<platform>/<node_id>/<object_id>/config` — *not* a
-  device bundle. ADR 0070 phase 9 measured, built and proved the bundle
-  path (`RenderHamqtt`/`HamqttBundles` render it and are byte-equal to
-  what ships) and then declined to publish it: a bundle is one retained
+  device bundle (`RenderHamqtt`/`HamqttBundles` render one, and tests
+  hold it to the published payloads): a bundle is one retained
   topic per device, so two consoles that cannot be told apart would
   replace each other's *whole entity set* rather than overwrite it key
   by key. It becomes available when this bridge has an identity that
   distinguishes two consoles without re-registering entities Home
-  Assistant has already registered. Read
-  `notes/adr0070-phase9-measurement.md`'s closing section before
+  Assistant has already registered. Read `CONCEPT.md` §6.6 before
   reopening it — the retraction form and the new identity pull in
   opposite directions, and getting it wrong publishes a fleet with no
   entities and no error.
@@ -432,7 +430,7 @@ doubling.
 - **Never rebuild a topic in a second place.** `internal/hass` receives
   the topic layout through the `Topics` interface rather than
   reconstructing it from config. Two copies drifting apart produce
-  entities that stay "unavailable" forever with nothing visibly wrong in
+  entities that stay "unknown" or "unavailable" with nothing visibly wrong in
   either package.
 
 ## UniFi API Notes
@@ -478,4 +476,7 @@ easy to skip and expensive to get wrong:
   [`addon/DOCS.md`](./addon/DOCS.md) cover the Home Assistant add-on.
 - The sibling project [`go-mtec2mqtt`](https://github.com/SukramJ/go-mtec2mqtt)
   is the structural template for this repo — reuse its coordinator /
-  hass / state / web patterns, but not its LGPL headers.
+  hass / state / web patterns.
+- [`docs/provenance.md`](./docs/provenance.md) says how a file names its
+  origin and where a fact about UniFi comes from; read it before writing
+  a comment that states one.

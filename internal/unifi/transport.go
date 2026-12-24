@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package unifi is the shared HTTP layer both UniFi API clients sit on:
 // TLS configuration, timeouts, retry with backoff, rate-limit handling
@@ -120,7 +120,7 @@ func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		//nolint:gosec // G402: deliberate, operator-controlled opt-out for
-		// self-signed console certificates; defaults to verification on.
+		// self-signed console certificates (VERIFY_TLS).
 		InsecureSkipVerify: !verify,
 	}
 	if !verify || caFile == "" {

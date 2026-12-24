@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -19,7 +19,7 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 )
 
-// Invariants over the published surface (ADR 0070 phase 9, step 0).
+// Invariants over the published surface.
 //
 // Everything here rebuilds the surface from the real builders and reads
 // no testdata, so every one of these tests still fails immediately
@@ -154,11 +154,9 @@ func allSurfaces(t *testing.T) []surface {
 
 // TestConfigTopicForm pins the retained per-entity config topic shape.
 //
-// This is the single most consequential fact for step 6: a
-// publisher.SupersededTopics that renders a form this fleet is not on
-// retracts nothing, the device bundle goes out while every per-entity
-// config is still retained, and Home Assistant refuses it with one
-// WARNING line and no entities.
+// It is what a retraction of these configs has to render: one that
+// renders a form this fleet is not on retracts nothing (CONCEPT.md
+// §6.6).
 func TestConfigTopicForm(t *testing.T) {
 	t.Parallel()
 
@@ -212,15 +210,15 @@ func TestConfigTopicForm(t *testing.T) {
 	}
 }
 
-// TestConfigTopicFormIsTheFiveSegmentNodeIDForm is the F5 decision,
-// written so it cannot pass vacuously.
+// TestConfigTopicFormIsTheFiveSegmentNodeIDForm holds the published
+// topics to one of go-hamqtt's two legacy forms, written so it cannot
+// pass vacuously.
 //
 // go-hamqtt's publisher.SupersededTopics renders the retraction topics
 // for the per-entity configs a device bundle replaces. Getting the form
-// wrong is silent and total: the bundle is published while every
-// per-entity config is still retained, Home Assistant answers with one
-// "Received a conflicting MQTT discovery message" warning, and the
-// result is no entities and nothing on the wire to say so.
+// wrong is silent: the per-entity configs stay retained, and Home
+// Assistant refuses the bundle's entities with a "Received a conflicting
+// MQTT discovery message" warning.
 //
 // Both candidate forms are transcribed here and rendered over the real
 // builder's output. The test requires that LegacyTopicWithNodeID — the
@@ -251,7 +249,7 @@ func TestConfigTopicFormIsTheFiveSegmentNodeIDForm(t *testing.T) {
 		for _, cfg := range s.configs {
 			parts := strings.Split(cfg.Topic, "/")
 			prefix, platform := parts[0], parts[1]
-			// The two inputs a step-4 model has to choose. The node id
+			// The two inputs a bundle has to choose. The node id
 			// is taken from the payload's own device block, not from
 			// the topic, so this proves the bundle can be keyed on it.
 			nodeID := cfg.Device.Identifiers[0]
@@ -274,7 +272,7 @@ func TestConfigTopicFormIsTheFiveSegmentNodeIDForm(t *testing.T) {
 	}
 	// The whole point: the other candidate must reproduce *nothing*.
 	// LegacyEntityTopics replaces the default rather than extending it,
-	// so stating LegacyTopicByUniqueID at step 6 would turn a working
+	// so stating LegacyTopicByUniqueID alone would turn a working
 	// retraction into none.
 	if unmatchedByUID != matched {
 		t.Errorf("the by-unique_id form reproduces %d of %d published topics; "+
@@ -426,20 +424,15 @@ func keysOf(m map[string]bool) func(func(string) bool) {
 	}
 }
 
-// --- the payload prerequisites (F7, F14, F15) -------------------------
+// --- the origin and device blocks -------------------------------------
 
-// TestEveryConfigCarriesTheOrigin is F7.
-//
-// A device bundle without `origin.name` is refused outright by
-// go-hamqtt's discovery.Validate, and a refused bundle publishes no
-// entities at all — so the block is not a nicety, it is what makes the
-// step-6 bundle form publishable. It goes on every config rather than
-// only the ones a bundle will carry: a key present on some configs and
-// absent on others makes the migration diff unreadable.
+// TestEveryConfigCarriesTheOrigin: the block is on every config, because
+// a key present on some configs and absent on others makes a diff of two
+// surfaces unreadable.
 //
 // The exact shape is pinned too. `sw_version` is deliberately absent:
 // this bridge's version is stamped at link time, so carrying it would
-// make 315 retained payloads' bytes depend on how the binary was
+// make every retained payload's bytes depend on how the binary was
 // linked.
 func TestEveryConfigCarriesTheOrigin(t *testing.T) {
 	t.Parallel()
@@ -468,19 +461,12 @@ func TestEveryConfigCarriesTheOrigin(t *testing.T) {
 	}
 }
 
-// TestSiteDeviceIsAnnouncedUnderOneName is F14, over the published
-// surface rather than over the rendering experiment.
-//
-// The synthetic site device used to be "UniFi Site <Site.Name>" on its
-// health entities and "UniFi Site <Site.Internal>" on every SSID
-// switch. Per entity that is last-write-wins in Home Assistant's device
-// registry and invisible; a device bundle carries exactly one device
-// block, so one of the two would have won by collection order. Both
-// paths now read Site.Name, because Site.Internal is the API's
-// addressing token and was never a display string.
-//
-// Identity is untouched: `identifiers` keys on Site.Internal on both
-// paths and did before, which is why this rename re-registers nothing.
+// TestSiteDeviceIsAnnouncedUnderOneName checks the published surface:
+// the health entities and the SSID switches hang on the same synthetic
+// site device, and two names for it would be last-write-wins in Home
+// Assistant's device registry, invisibly. Both paths read Site.Name,
+// because Site.Internal is the API's addressing token and not a display
+// string; `identifiers` keys on Site.Internal on both.
 func TestSiteDeviceIsAnnouncedUnderOneName(t *testing.T) {
 	t.Parallel()
 
@@ -508,13 +494,10 @@ func TestSiteDeviceIsAnnouncedUnderOneName(t *testing.T) {
 	}
 }
 
-// TestNoConfigPublishesAnEmptyManufacturer is F15.
-//
-// clientDeviceInfo has no manufacturer to report for a network client.
-// It used to say so with `"manufacturer": ""`; deviceInfo now omits the
-// key, which is what Home Assistant reads the empty string as anyway
-// and what go-hamqtt's own omitempty field renders. Step 4 carved this
-// one key out of its byte comparison; that carve-out is gone.
+// TestNoConfigPublishesAnEmptyManufacturer: a network client has no
+// manufacturer to report, and the absent key says so. Home Assistant
+// reads an empty string the same way, and go-hamqtt's own omitempty
+// field renders the key absent too.
 func TestNoConfigPublishesAnEmptyManufacturer(t *testing.T) {
 	t.Parallel()
 
@@ -726,17 +709,14 @@ func TestPublishQoSAndRetain(t *testing.T) {
 // knownAdvertisedButUnpublished lists the topics a discovery config
 // names that nothing in this daemon ever writes to.
 //
-// Every entry is a finding in notes/adr0070-phase9-measurement.md, not
-// an accepted shape: an entity pointing at a topic nobody writes sits
-// at "unknown" forever with nothing in any log. They are listed here so
-// the test can pin the *exact* set — a new one fails, and fixing one
-// fails until it is removed from this list.
+// An entity pointing at a topic nobody writes sits at "unknown" forever
+// with nothing in any log, so an entry here is a known fault and not an
+// accepted shape. The test pins the *exact* set — a new one fails, and
+// fixing one fails until it is removed from this list.
 //
-// It is empty. The four entries it held were the locate switches of
-// F11, and the locate LED is now read back from the classic API and
-// published. The map stays because its emptiness is an assertion: a
-// topic that becomes advertised-but-unwritten has to be declared here,
-// in review, rather than quietly tolerated.
+// It is empty, and its emptiness is an assertion: a topic that becomes
+// advertised-but-unwritten has to be declared here, in review, rather
+// than quietly tolerated.
 var knownAdvertisedButUnpublished = map[string]string{}
 
 // TestAdvertisedStateTopicsArePublished is the builder-against-builder
@@ -745,8 +725,8 @@ var knownAdvertisedButUnpublished = map[string]string{}
 //
 // The two sides are composed by two independent vocabularies —
 // internal/hass's spec.stateSuffix string literals and
-// internal/coordinator's key* constants — and nothing before this
-// compared them. A change to either alone leaves entities pointing at
+// internal/coordinator's key* constants — and this
+// compares them. A change to either alone leaves entities pointing at
 // topics nobody writes: permanently "unknown", nothing in the log.
 func TestAdvertisedStateTopicsArePublished(t *testing.T) {
 	t.Parallel()
@@ -777,7 +757,7 @@ func TestAdvertisedStateTopicsArePublished(t *testing.T) {
 
 // TestKnownUnpublishedTopicsAreStillAdvertised is the other half: an
 // entry in knownAdvertisedButUnpublished that stops being advertised —
-// because the finding was fixed, or because the entity was dropped —
+// because the topic is published now, or because the entity was dropped —
 // must be deleted from the list rather than left behind to mask a
 // future one.
 func TestKnownUnpublishedTopicsAreStillAdvertised(t *testing.T) {
@@ -798,13 +778,10 @@ func TestKnownUnpublishedTopicsAreStillAdvertised(t *testing.T) {
 	}
 }
 
-// TestLocateSwitchStateReflectsTheReadBack is the regression for F11 of
-// notes/adr0070-phase9-measurement.md.
-//
-// The locate switch advertised `…/device/<mac>/locate` as its state
-// topic and nothing in this daemon ever wrote to it. The switch sat at
-// "unknown" forever: a press was executed — the command path works —
-// and the entity never reflected it, with nothing in any log.
+// TestLocateSwitchStateReflectsTheReadBack: the locate switch's state
+// topic carries what the classic API reads back. A state topic nobody
+// writes would leave the switch at "unknown" forever: a press is
+// executed and the entity never reflects it, with nothing in any log.
 //
 // Asserting only that the topic is written would pass on a publisher
 // that hard-codes false, so this checks the *value* against the fixture's
@@ -890,10 +867,8 @@ func TestCommandTopicsAreSubscribed(t *testing.T) {
 
 // librarySlug is go-hamqtt's topic.Slug.
 //
-// It was a verbatim transcription while the measurement could not take
-// the dependency; step 4 takes it, so this now calls the real function
-// and the count in §3.3 is measured against the library rather than
-// against a copy of it that could drift.
+// The real function, so the count below is measured against the library
+// rather than against a copy of it that could drift.
 func librarySlug(s string) string { return hatopic.Slug(s) }
 
 // TestSlugAgreementOverTheRealCatalogue counts, over this bridge's own
@@ -1022,25 +997,17 @@ func TestTwoDefaultInstancesCollideOnEveryString(t *testing.T) {
 	}
 }
 
-// TestClientIDSeparatesSessionsAndNothingElse is the other half of F6,
-// and the fact step 6 has to plan around.
+// TestClientIDSeparatesSessionsAndNothingElse states what a second
+// client id does and does not do.
 //
 // MQTT_CLIENT_ID ends the eviction loop two default daemons are in. It
 // does not separate their published surface by one byte: the config
 // topics, the unique_ids and the device identifiers carry no
 // instance-scoped string at all, and unlike MQTT_TOPIC the client id
-// does not even move the availability topic.
-//
-// Today that means two instances on one console overwrite each other
-// entity by entity — noisy, and converging. At step 6 a device bundle
-// is *one* retained topic carrying that device's whole component set,
-// so two instances with any divergence — a different LANGUAGE, a
-// different control set, one with the classic layer and one without —
-// replace each other's entire entity set on every publish. A staggered
-// upgrade is worse still: A retracts the per-entity configs, B on the
-// old build republishes them, A retracts again, and upgrading B second
-// makes B's bundle replace A's whole fleet. go-mtec2mqtt's reviewer
-// demonstrated that this actually happens.
+// does not even move the availability topic. Two such instances
+// overwrite each other entity by entity. In a device bundle, one
+// retained topic with the device's whole component set, they would
+// replace each other's entire entity set instead (CONCEPT.md §6.6).
 func TestClientIDSeparatesSessionsAndNothingElse(t *testing.T) {
 	t.Parallel()
 
@@ -1142,8 +1109,7 @@ func boolSet(m map[string]int) map[string]bool {
 //
 // [hass.OwnsConfigTopic] judges a retained config by a closed map of
 // platforms; TestSurfaceCensus states the same five again as a fixture
-// histogram. Nothing compared them, so dropping one from the map
-// survived the suite. A platform that falls out of it becomes invisible
+// histogram. A platform that falls out of it becomes invisible
 // to the sweep in *both* directions — its configs are never retracted
 // and never even reported — and the only evidence would be entities
 // that quietly accumulate on the broker.

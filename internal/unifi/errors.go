@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package unifi
 
@@ -13,8 +13,9 @@ import (
 var (
 	// ErrUnauthorized reports a rejected API key or an expired classic
 	// session. On the Integration API it is terminal — the key is wrong
-	// and retrying cannot help, so the caller stops the loop rather than
-	// hammering the console (CONCEPT.md §8.4).
+	// and retrying cannot help, so the coordinator's loop returns it and
+	// the daemon ends rather than hammering the console (CONCEPT.md
+	// §8.4).
 	ErrUnauthorized = errors.New("unifi: unauthorized")
 
 	// ErrForbidden reports an authenticated caller lacking permission,
@@ -39,8 +40,9 @@ var (
 	ErrCapabilityUnavailable = errors.New("unifi: capability unavailable")
 
 	// ErrNoIntegrationAPI reports a console on which no known path prefix
-	// answers the Integration API's /v1/info: UniFi Network older than
-	// 10.5, or HOST not pointing at a UniFi console.
+	// answers the Integration API's /v1/info: a UniFi Network too old to
+	// have it, or HOST not pointing at a UniFi console. The version in the
+	// text is the oldest this project is verified against.
 	ErrNoIntegrationAPI = errors.New("integration: no Integration API found on this console (needs UniFi Network 10.5 or newer)")
 
 	// ErrSiteNotFound reports a SITE that names none of the console's
@@ -62,9 +64,8 @@ func (e *DecodeError) Unwrap() error { return e.Err }
 // APIError is a non-2xx response from the console.
 //
 // It carries the classic API's `meta.msg` alongside the HTTP status
-// because that field is often the only thing distinguishing two
-// failures that share a status code (`api.err.LoginRequired` vs
-// `api.err.NoPermission`, both 401).
+// because that field is often the only thing distinguishing two failures
+// that share a status code.
 type APIError struct {
 	// Status is the HTTP status code.
 	Status int

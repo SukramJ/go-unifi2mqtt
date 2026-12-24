@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package coordinator
 
@@ -128,13 +128,9 @@ func TestForgetOnlyDropsMatchingPrefix(t *testing.T) {
 // merely attempted.
 //
 // published is the sweep's entire licence to delete a retained config,
-// so a publish the broker refused must not create one. This is
-// go-hamqtt's own discipline, stated there in the same words, and
-// before this change the two diverged: the topic was claimed before the
-// send and never released on failure. No failing case followed from it
-// — a wrongly claimed topic must also leave the announced set, which
-// only a successful publish does — but a licence to delete is not a
-// thing to hold on the strength of an argument that nothing enforces.
+// so a publish the broker refused must not create one: a licence to
+// delete is recorded where the broker accepted the topic and nowhere
+// earlier.
 func TestAConfigPublishTheBrokerRefusedIsNotClaimed(t *testing.T) {
 	t.Parallel()
 

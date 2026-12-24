@@ -21,9 +21,9 @@ each AP to its switch, each switch to the gateway.
 | Area | Entities | Source |
 | --- | --- | --- |
 | **Devices** | state, reachable, uptime, CPU, memory, uplink TX/RX, firmware, update available | Integration API |
-| **Ports** | link, speed, PoE state · PoE watts | Integration API · classic |
+| **Ports** | link, speed, PoE state · PoE watts (topic only) | Integration API · classic |
 | **Radios** | channel, TX retries | Integration API |
-| **Clients** | presence (`device_tracker`), IP · SSID, signal | Integration API · classic |
+| **Clients** | presence (`device_tracker`), IP · signal, SSID (attribute) | Integration API · classic |
 | **Site** | WAN connectivity, WAN IP, latency, throughput, client counts | classic |
 | **Controls** | restart device, power-cycle PoE port, authorize guest · locate LED, block client, toggle WLAN | Integration API · classic |
 
@@ -67,7 +67,7 @@ docker run -d --name unifi2mqtt \
   ghcr.io/sukramj/go-unifi2mqtt:latest
 ```
 
-Or mount a config file:
+Or mount a directory that holds `unifi2mqtt/config.yaml`:
 
 ```sh
 docker run -d --name unifi2mqtt \
@@ -111,8 +111,7 @@ Search order: `--config <path>` →
 Misconfiguration is rejected at startup with a message naming the key.
 In particular, a filter or control that needs the classic API layer
 while it is disabled is an error rather than a silently dead entity: an
-SSID filter with no SSID data would match nothing and publish *every*
-client.
+SSID filter with no SSID data would drop *every* client.
 
 ## MQTT topic layout
 
@@ -313,11 +312,10 @@ sweep entirely.
 
 One retained config per entity is a deliberate choice, not a leftover:
 Home Assistant also accepts a single "device bundle" config per device,
-and this bridge measured that form, built it and declined to publish it
-— two consoles that cannot be told apart would replace each other's
-whole entity set instead of overwriting it entity by entity. The
+and two consoles that cannot be told apart would then replace each
+other's whole entity set instead of overwriting it entity by entity. The
 reasoning, and the condition under which that could change, is in
-[`notes/adr0070-phase9-measurement.md`](notes/adr0070-phase9-measurement.md).
+[`CONCEPT.md`](CONCEPT.md#66-one-config-per-entity-not-a-device-bundle).
 
 Status items are retained, command items are not. **Retained commands
 are ignored on purpose**: a stale `mosquitto_pub -r` would otherwise
@@ -378,7 +376,7 @@ they stay in memory. In a container, mount a volume and set
 | `console-tls` | you | the console's certificate was refused (`CA_FILE`, `VERIFY_TLS`) |
 | `api-key-refused` | you | the console answered 401 to `API_KEY` |
 | `capability-forbidden` | you | 403: the key's admin lacks the permission |
-| `integration-api-missing` | you | no Integration API: UniFi Network older than 10.5, or `HOST` is no console |
+| `integration-api-missing` | you | no Integration API: UniFi Network too old for it, or `HOST` is no console |
 | `site-not-found`, `site-reserved` | you | `SITE` names no site, or one whose reference is a reserved topic level |
 | `rate-limited` | you | the console keeps answering 429 |
 | `console-server-error` | console | the console answered with a 5xx |
@@ -427,13 +425,16 @@ behind anything that looks arbitrary.
 ## Related projects
 
 - [go-mtec2mqtt](https://github.com/SukramJ/go-mtec2mqtt) — the
-  structural template for this repository (M-TEC inverter → MQTT).
+  bridge this repository's layout, CI and add-on packaging began in
+  (M-TEC inverter → MQTT).
 - [go-mqtt](https://github.com/SukramJ/go-mqtt) — the dependency-free
   MQTT 3.1.1 / 5.0 client used here.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)
+names the modules the binaries link; [docs/provenance.md](docs/provenance.md)
+says how files name their origin and where facts about UniFi come from.
 
 This project is not affiliated with, endorsed by, or sponsored by
 Ubiquiti Inc. "UniFi" is a trademark of Ubiquiti Inc.

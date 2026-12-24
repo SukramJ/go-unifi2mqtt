@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -57,7 +57,7 @@ func TestClientEntities(t *testing.T) {
 
 	// Signal strength and the blocked switch need the classic layer;
 	// announcing them without it would create entities that stay
-	// unavailable forever.
+	// at "unknown" forever.
 	for topic := range byTopic {
 		if strings.Contains(topic, "signal") || strings.Contains(topic, "blocked") {
 			t.Errorf("announced a classic-only entity: %s", topic)

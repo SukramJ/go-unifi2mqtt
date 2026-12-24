@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package integration
 
@@ -22,9 +22,9 @@ package integration
 //     the statistics response carrying no `uptimeSec` at all, which the
 //     converter checks explicitly.
 
-// page is the envelope every list endpoint returns. The four counters
-// are what drive [Client.paginate]: `totalCount` is the full result set
-// while `count` is how many landed in this page.
+// page is the envelope every list endpoint returns. `totalCount` is
+// the full result set and ends the walk of [Client.paginate]; `count` is
+// how many landed in this page.
 type page[T any] struct {
 	Offset     int64 `json:"offset"`
 	Limit      int32 `json:"limit"`
@@ -197,9 +197,9 @@ type networkOverview struct {
 
 // networkDetails is `GET /v1/sites/{siteId}/networks/{networkId}`.
 //
-// `ipv4Configuration` only appears on GATEWAY-managed networks and is
-// what makes client→VLAN mapping possible without the classic API — so
-// this call is the price of that capability.
+// `ipv4Configuration` appears on GATEWAY- and SWITCH-managed networks
+// and is what makes client→VLAN mapping possible without the classic
+// API — so this call is the price of that capability.
 type networkDetails struct {
 	networkOverview
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package classic_test
 
@@ -349,8 +349,8 @@ func TestClientDetailsDecoding(t *testing.T) {
 		t.Error("phone LastSeen was not decoded")
 	}
 
-	// Controllers report signal in one field or the other depending on
-	// version and radio; both are dBm.
+	// Without `signal` the value of `rssi` is taken over as it is; the
+	// scale of that field is not verified, and -40 is an invented value.
 	nas := details[model.MustParseMAC("00:00:5e:00:53:11")]
 	if nas.SignalDBm != -40 {
 		t.Errorf("nas SignalDBm = %d, want -40 from the rssi field", nas.SignalDBm)

@@ -1,63 +1,28 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
-*.test
-
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
-*.coverprofile
-profile.cov
-
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
-go.work
-go.work.sum
-
-# env file
-.env
-
-# Compiled output from `make build`
+# make build, make release, make test-cover
 /bin/
-
-# Editor/IDE
-# .idea/
-# .vscode/
-/.idea
-
-# The operator's runtime config (developed from config-template.yaml) is
-# ignored, but NOT the Home Assistant add-on manifest of the same name.
-config.yaml
-!/addon/config.yaml
-
-# Release artefacts from `make release`
 /dist/
+/coverage.out
 
-# macOS
+# The config `make run` reads, written from config-template.yaml.
+/config.yaml
+
+# The OpenAPI document script/capture-fixtures.sh saves beside the fixtures.
+/internal/unifi/integration/testdata/openapi-*.json
+
+# Credentials for script/capture-fixtures.sh and manual broker tests.
+# Never commit them: the API key has the rights of the admin who made it,
+# and the broker login can write every topic.
+*_cred
+*_cred.*
+*.cred
+.env
+.env.local
+
+# Settings of one developer's machine
+/.idea/
+.claude/settings.local.json
 .DS_Store
 
-# Per-developer Claude Code settings (the shared .claude/settings.json
-# stays tracked)
-.claude/settings.local.json
-
-# Captured OpenAPI documents (reference only, not fixtures)
-internal/unifi/integration/testdata/openapi-*.json
-
-# Local credentials for script/capture-fixtures.sh and manual runs.
-# Never commit these — the UniFi API key inherits its creator's
-# permissions, and the broker login grants write access to every topic.
-# Both suffix spellings are covered: .mqtt_cred ends in _cred, not .cred.
-*_cred
-*.cred
-*_cred.*
-.env.local
+# What a workstation leaves behind.
+/go.work
+/go.work.sum

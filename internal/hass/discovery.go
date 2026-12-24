@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package hass builds Home Assistant MQTT auto-discovery payloads.
 //
 // It owns no I/O: [Discovery.Device] turns a domain device into a slice
 // of [Entry] values that the coordinator publishes and, when the device
 // disappears, clears. Keeping it I/O-free is what makes the payloads
-// snapshot-testable — a discovery payload is an interface with a year
-// of recorded history behind it, and an accidental change to a
+// snapshot-testable — recorded history hangs on a discovery payload's
+// unique_id, and an accidental change to a
 // unique_id is not the kind of thing to notice in production.
 //
 // The naming rules it implements are in CONCEPT.md §6.2: unique_id and
@@ -32,7 +32,7 @@ import (
 // It is an interface rather than a second copy of the topic-building
 // logic: a discovery config names a topic the coordinator publishes to,
 // so two independent implementations drifting apart would produce
-// entities that stay "unavailable" forever, with nothing visibly wrong
+// entities that stay "unknown" or "unavailable", with nothing visibly wrong
 // in either package. The coordinator owns the layout and passes itself
 // in.
 type Topics interface {
@@ -70,23 +70,20 @@ const Manufacturer = "Ubiquiti"
 // It keys nothing: the entity registry keys on unique_id and the device
 // registry on identifiers, so adding it re-registers nothing.
 //
-// It is not optional. A *device bundle* — the form ADR 0070 phase 9
-// step 6 switches to — is refused outright by go-hamqtt's
-// discovery.Validate with `origin.name is required`, and a refused
-// bundle publishes no entities at all. That is why this landed before
-// the migration rather than after it (measurement F7).
+// It is on every payload. Home Assistant requires it for a device
+// document and accepts it for a single entity's config; go-hamqtt's
+// discovery.Validate refuses a bundle without it.
 const OriginName = "go-unifi2mqtt"
 
 // originInfo is the `origin` block.
 //
-// Name only, deliberately, following go-zendure2mqtt's phase-5
-// precedent. Home Assistant also reads `sw_version` and `support_url`,
-// and this bridge's own version is the obvious candidate for the first
-// — but it is stamped at link time, so every retained config's bytes
-// would then depend on how the binary was linked, the pinned surface
-// would depend on it too, and every release would rewrite 315 retained
-// payloads for no operator-visible gain. The build banner already says
-// the version, once, at boot.
+// Name only, deliberately. Home Assistant also reads `sw_version` and
+// `support_url`, and this bridge's own version is the obvious candidate
+// for the first — but it is stamped at link time, so every retained
+// config's bytes would then depend on how the binary was linked, the
+// pinned surface would depend on it too, and every release would rewrite
+// every retained config for no operator-visible gain. The startup log
+// line says the version.
 type originInfo struct {
 	Name string `json:"name"`
 }
@@ -115,14 +112,10 @@ const (
 // source for the closed set [OwnsConfigTopic] judges a retained config
 // topic by.
 //
-// It exists because there were two spellings of these five. The const
-// block above is what the renderers write into a topic; plane.go's
-// publishedPlatforms was a second, hand-typed map of the same strings,
-// referenced by no test at all — while its *fixture* twin had already
-// been tied to [PublishedPlatforms] at PR #29. A platform that reached
-// one spelling and not the other becomes invisible to the sweep in both
-// directions, never retracted and never reported, and nothing on the
-// wire would say so.
+// [publishedPlatforms] is derived from it, so the renderers and the
+// sweep read one list. A platform that reached one spelling and not the
+// other would become invisible to the sweep in both directions, never
+// retracted and never reported, and nothing on the wire would say so.
 //
 // TestAllPlatformsCoversTheConstBlock parses this file and fails if a
 // Platform constant is declared without being listed here.
@@ -182,7 +175,7 @@ func New(cfg Config) *Discovery {
 	if siteName == "" {
 		// A console that reports no display name still needs a label,
 		// and the addressing token is the only string guaranteed to be
-		// there. Before F14 the SSID switches used it unconditionally.
+		// there.
 		siteName = cfg.Site
 	}
 	return &Discovery{
@@ -205,7 +198,7 @@ type deviceInfo struct {
 	// A network client has no manufacturer this bridge can know, and
 	// the two spellings are not equally correct: Home Assistant reads
 	// an absent key and an empty string identically, and absent is the
-	// one that says "unknown" rather than "the empty string" (F15).
+	// one that says "unknown" rather than "the empty string".
 	Manufacturer string `json:"manufacturer,omitempty"`
 	Model        string `json:"model,omitempty"`
 	SWVersion    string `json:"sw_version,omitempty"`
@@ -261,9 +254,9 @@ type entity struct {
 	//
 	// The older object_id key is deliberately not published: Home
 	// Assistant's MQTT discovery schemas are extra=REMOVE_EXTRA, and
-	// object_id is accepted by 0 of the 32 MQTT platforms as of 2026.9,
+	// object_id is accepted by 0 of the 32 MQTT platforms as of 2026.12,
 	// so it is silently dropped on arrival. default_entity_id replaced
-	// it and is accepted by 28 of them.
+	// it and is accepted by 30 of them.
 	//
 	// It never renames an existing entity: Home Assistant tracks
 	// entities by unique_id, so a seed only shapes the id an entity gets
@@ -295,10 +288,9 @@ type entity struct {
 	AvailabilityMode string              `json:"availability_mode,omitempty"`
 
 	Device deviceInfo `json:"device"`
-	// Origin is on every payload, not just the ones that need it: the
-	// step-6 bundle form requires it, and a key that is present on some
-	// configs and absent on others is the shape that makes a migration
-	// diff unreadable.
+	// Origin is on every payload, not just the ones that need it: a key
+	// that is present on some configs and absent on others makes a diff
+	// of two surfaces unreadable.
 	Origin originInfo `json:"origin"`
 }
 
@@ -306,8 +298,9 @@ type entity struct {
 // tables below stay readable.
 type spec struct {
 	platform Platform
-	// key is the stable English identifier: topic suffix, unique_id
-	// component and translation lookup in one.
+	// key is the stable English identifier: the config topic's object-id
+	// segment, the unique_id component and, without nameKey, the
+	// translation lookup.
 	key string
 	// nameKey selects the translation; empty means use key.
 	nameKey string
@@ -334,8 +327,8 @@ type spec struct {
 	// that renders every input as one of the two payloads is the only
 	// shape that has no third outcome.
 	valueTemplate string
-	// deviceScoped marks entities whose availability must not depend on
-	// the device being online — the state sensor itself, above all.
+	// bridgeAvailOnly marks entities whose availability must not depend
+	// on the device being online — the state sensor itself, above all.
 	bridgeAvailOnly bool
 }
 
@@ -369,7 +362,7 @@ func (d *Discovery) Device(dev *model.Device) ([]Entry, error) {
 // deviceSpecs lists the entities every device gets.
 //
 // Only read-only entities live here: buttons and switches need command
-// topics, which arrive with the actuators in phase 6.
+// topics and are built in control.go.
 func deviceSpecs() []spec {
 	return []spec{
 		{
@@ -470,7 +463,7 @@ func portSpecs(p *model.Port) []spec {
 	}
 	// A port without PoE hardware gets no PoE entity: the coordinator
 	// publishes no such topic, and an entity pointing at a topic that
-	// never receives a value shows as unavailable forever.
+	// never receives a value stays at "unknown" forever.
 	if p.PoE != nil {
 		out = append(out, spec{
 			platform: PlatformBinarySensor, key: prefix + "poe",
@@ -552,19 +545,14 @@ func (d *Discovery) render(s *spec, mac model.MAC, info deviceInfo) (Entry, erro
 // siteDeviceInfo is the one `device` block the synthetic site device is
 // announced under.
 //
-// It exists because there used to be two. The seven health entities
-// named the site "UniFi Site <Site.Name>" and every SSID switch named
-// it "UniFi Site <Site.Internal>" — the same identity, two spellings.
-// Per entity that is invisible last-write-wins in Home Assistant's
-// device registry; a device bundle carries exactly one device block, so
-// at step 6 one of the two would have won by collection order, which
-// nothing stated (measurement F14).
+// One function for the health entities and the SSID switches, because
+// both hang on the same identity: two spellings of the name would be
+// last-write-wins in Home Assistant's device registry.
 //
-// Site.Name wins because Site.Internal is the API's addressing token
-// and was never a display string. Identity is untouched either way:
-// both paths already keyed on siteDeviceID(Site.Internal), and the
-// health plane's default_entity_id seeds from this name but only ever
-// shapes an entity_id at first creation.
+// Site.Name is the name because Site.Internal is the API's addressing
+// token and not a display string. Identity comes from Site.Internal on
+// both paths, and default_entity_id, which seeds from this name on the
+// health entities, only shapes an entity_id at first creation.
 func (d *Discovery) siteDeviceInfo() deviceInfo {
 	return deviceInfo{
 		Identifiers:  []string{siteDeviceID(d.site)},
@@ -655,8 +643,7 @@ func entityIDSeed(deviceName, key string) string {
 // Note "u", not "ue": HA runs the text through unidecode, which strips
 // the diaeresis rather than expanding it, so "Süd" becomes "sud". The
 // German-typographic expansion would be defensible in isolation, but it
-// would disagree with the id HA derives for the same name — and with
-// the sibling bridges, which all match HA here.
+// would disagree with the id HA derives for the same name.
 var umlautReplacer = strings.NewReplacer("ä", "a", "ö", "o", "ü", "u", "ß", "ss")
 
 // slugify reduces a string to the lowercase alphanumerics and
@@ -702,37 +689,24 @@ func collapseTokens(s string) string {
 func deviceID(mac model.MAC) string { return idPrefix + "_" + mac.String() }
 
 // LegacyConfigTopicForm records the retained per-entity config topic
-// form this bridge publishes, as the ADR 0070 migration will have to
-// state it. Nothing reads it today; step 6 is what reads it.
+// form this bridge publishes. Nothing reads it at runtime.
 //
-// It matters because retracting the per-entity configs is what makes
-// room for a device bundle, and a retraction that renders a form this
-// fleet is not on retracts nothing: the bundle lands while every
-// per-entity config is still retained, Home Assistant refuses it with
-// one "Received a conflicting MQTT discovery message" warning, and the
-// result is no entities and no error anywhere on the wire.
-//
-// Three things have to hold, and only the first is the form:
+// It is what a retraction of these configs has to render (CONCEPT.md
+// §6.6): one that renders another form clears nothing. Three things have
+// to hold, and only the first is the form:
 //
 //  1. Five segments, <prefix>/<platform>/<node_id>/<object_id>/config.
-//     This is publisher.SupersededTopics' *default*
-//     (LegacyTopicWithNodeID), which inverts three of the four earlier
-//     phases: here the default is right and the escape hatch is wrong.
-//     publisher.LegacyTopicByUniqueID would retract nothing at all and
-//     must not be stated — Config.LegacyEntityTopics *replaces* the
-//     default rather than extending it, so naming it would turn a
-//     working retraction into none.
+//     This is publisher.SupersededTopics' default
+//     (LegacyTopicWithNodeID). publisher.LegacyTopicByUniqueID renders a
+//     different topic for every config here.
 //
 //  2. The node id is byte-equal to the payload's own
 //     device.identifiers[0] — unifi_<mac>, unifi_client_<key> or
-//     unifi_site_<site> — on every config this daemon writes. A bundle
-//     keyed on anything else, a slug of the device name above all,
-//     retracts nothing.
+//     unifi_site_<site> — on every config this daemon writes.
 //
-//  3. The component key is the **object-id segment**, which is not
-//     derivable from the unique_id: on the client ip and signal sensors
-//     and on every SSID switch the two differ. Deriving the component
-//     key from a unique_id suffix silently retracts nothing for those.
+//  3. The object-id segment is not derivable from the unique_id: on the
+//     client ip and signal sensors and on every SSID switch the two
+//     differ.
 //
 // TestConfigTopicFormIsTheFiveSegmentNodeIDForm renders both candidate
 // forms over the real builder output and requires that one reproduces

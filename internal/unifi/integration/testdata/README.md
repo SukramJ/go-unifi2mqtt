@@ -7,11 +7,12 @@ without a live console.
 ## Provenance
 
 These are **hand-written against the official OpenAPI document**, not
-captured from hardware. Every field, enum value and nesting level is
-transcribed from the schema shipped by Network application 10.5.67 and
-10.6.90 — which are byte-identical for all schemas used here (see
-`CONCEPT.md` §2.5). Addresses, names and identifiers are synthetic and
-use documentation ranges (RFC 5737 / RFC 7042).
+captured from hardware. Fields, enum values and nesting follow the
+schema that Network application 10.5.67 and 10.6.90 serve — the schemas
+used here are identical in the two (see `CONCEPT.md` §2.5). Values are
+invented: MAC and IP addresses come from the documentation ranges (RFC
+7042 / RFC 5737), the UUIDs are repeated digits, and no
+identifier, name or version is one of the document's examples.
 
 **Their shape is cross-checked against a live 10.5.67 console.** That
 check is what caught the split between list and detail responses: the
@@ -22,9 +23,10 @@ schema alone reads as though `/networks` returns `ipv4Configuration` and
 distinction would make the tests pass while the daemon silently loses
 VLAN mapping and the device topology.
 
-Replacing them with real captured output is a drop-in operation: run
-`script/capture-fixtures.sh` against your own console and overwrite the
-files. The script redacts MACs, IPs, names and serials on the way out.
+`script/capture-fixtures.sh` captures the same responses from a console,
+with MACs, IPs, names, serials and UUIDs replaced on the way out, to
+compare the shape against. The tests assert the values of the files here,
+so a captured file does not replace one without its test.
 
 ## Files
 

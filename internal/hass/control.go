@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package hass
 
@@ -51,8 +51,7 @@ type controlEntity struct {
 	// given, and every switch here gives one — so saying false says
 	// nothing the default does not. The button schema does not declare
 	// the key at all, and a payload carrying it is refused by a
-	// validator reading it as a document; at step 6 a refused device
-	// bundle publishes no entities whatsoever.
+	// validator reading it as a document.
 	//
 	// A pointer, not a bare bool, because `omitempty` behind a bare
 	// bool is the opposite defect: it makes a deliberate false

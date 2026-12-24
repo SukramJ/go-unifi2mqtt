@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 package model
 
@@ -70,10 +70,11 @@ func ResolveUplinks(devices []Device) map[string]MAC {
 }
 
 // DeviceTypeFrom classifies a device from the feature keys the console
-// reports. A gateway is recognised by model prefix because the API
-// exposes no "routing" feature — gateways report switching and, on the
-// all-in-one models, accessPoint as well, which would otherwise make
-// them indistinguishable from a plain switch.
+// reports. A gateway is recognised by model prefix because the details
+// response, whose features replace the overview's, names only switching
+// and accessPoint — a gateway reports switching and, on the all-in-one
+// models, accessPoint as well, which would otherwise make it
+// indistinguishable from a plain switch.
 func DeviceTypeFrom(features []string, deviceModel string) DeviceType {
 	if isGatewayModel(deviceModel) {
 		return DeviceGateway
@@ -140,7 +141,7 @@ func modelToken(m string) string {
 // builder because both need it and both must agree: the discovery
 // config points at a topic the coordinator publishes, so two
 // independent copies drifting apart would produce an entity that stays
-// unavailable forever with nothing obviously wrong in either package.
+// at "unknown" forever with nothing obviously wrong in either package.
 //
 // The 2.4 GHz band cannot keep its decimal point — a dot reads badly in
 // a topic and in an entity_id derived from it.
