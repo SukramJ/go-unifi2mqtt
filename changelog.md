@@ -1,4 +1,4 @@
-# Unreleased
+# Version 3.5.0 (2026-12-24)
 
 ## Changed
 
@@ -9,6 +9,10 @@
 - **Comments, messages and pages**: statements about the UniFi APIs, Home
   Assistant, MQTT and this bridge checked and corrected, among them what an
   SSID filter does without the classic API.
+- Library updates: go-bridgeui v0.7.1: a diagnostic report that could not be
+  written to disk opens all the same, and the page gives the right advice for a
+  command the bridge cannot route and for a finished recording;
+  go-hamqtt v0.45.1, go-ha-catalog v0.6.2, go-mqtt v1.9.2.
 
 ## Fixed
 
