@@ -10,6 +10,64 @@
   Assistant, MQTT and this bridge checked and corrected, among them what an
   SSID filter does without the classic API.
 
+## Fixed
+
+- **A refused API key no longer ends the running bridge**: when the console
+  answered 401 or 403 while the bridge was running, also only for the
+  classic account, the bridge stopped. Now it keeps running, sets
+  `<name>/connected` to 1 while the device list is refused, reports the
+  reason and tries again, less and less often, at least every 15 minutes. A
+  refusal of the classic account only affects what needs that account. A
+  wrong key at startup still ends the bridge with a message.
+- **Classic features come back by themselves**: one failed request of the
+  classic API, or a failed login at startup, switched site health, client
+  details, PoE wattage and the classic controls off until the next restart.
+  They are now tried again after a minute, later every 30 minutes, and
+  their entities are announced once they work. After a login the console
+  refused (wrong password, two-factor authentication, too many attempts) the
+  bridge waits longer, 15 minutes up to 6 hours, and rejects classic commands
+  with that reason meanwhile, because UniFi OS locks an account after too
+  many failed logins; restart the bridge to log in at once. While the
+  client details are missing, the signal strength is cleared and the blocked
+  state is left as it was instead of going to "not blocked"; the locate
+  switch keeps its state in the same way.
+- **PoE wattage of a port that delivers no power**: `port/<idx>/poe/power_w`
+  kept the last value when the device on the port was unplugged or switched
+  off. The topic is now cleared.
+- **`MQTT_PORT: 1883` with `MQTT_TLS: true`**: the bridge silently used 8883.
+  A port that is set is now used as it is, with a warning at startup for
+  this combination. **What to do:** if your `config.yaml` or your
+  environment sets port 1883 together with TLS and your broker speaks TLS on
+  8883, remove `MQTT_PORT` or set it to 8883; a `config.yaml` made from the
+  template has the line `MQTT_PORT: 1883`. The Home Assistant add-on behaves
+  as before: the default port 1883 becomes 8883 with TLS switched on.
+- **`config-template.yaml`**: with the template's values, `CONTROLS.ENABLE:
+  true` was refused, because `DEVICE_LOCATE` was on without the classic API.
+  `DEVICE_LOCATE` is now off and `GUEST_AUTHORIZE` on, the same as without
+  those lines. An existing `config.yaml` is not affected.
+- **Credentials in the image build**: `docker build` in a working copy put
+  `*_cred` files, `.env` and `config.yaml` into a layer of the build stage.
+  They are left out now. The final image never contained them.
+- **Gateways of an unknown model**: a gateway whose model name the bridge
+  does not know was shown as a switch or access point. The console's own
+  statement now counts; the `type` in the device's attributes becomes
+  `gateway`.
+- **Home Assistant restart with an empty broker**: after Home Assistant's
+  birth message only the devices were announced again. Clients, SSID
+  switches and site health now are, too.
+- **Signal strength**: for a client without a `signal` value the bridge
+  published `rssi`, a positive number that is not dBm. It now publishes no
+  signal strength for such a client.
+- **Classic controls on consoles that send the CSRF token only in the
+  session cookie**: the bridge sent the whole cookie as the token. It now
+  reads the token from the cookie, and takes over a renewed one.
+- **Classic account with two-factor authentication on UniFi OS**: the
+  console's answer (HTTP 499) was reported as a failed login. It is now
+  reported as what it is.
+- **`script/capture-fixtures.sh`**: from the fourth subnet on, several
+  subnets got the same replacement addresses, as did all IPv6 addresses, and
+  the 256th MAC address was not valid. Every address now gets its own.
+
 # Version 3.4.0 (2026-12-20)
 
 ## Added

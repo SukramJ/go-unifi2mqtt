@@ -295,6 +295,16 @@ type Coordinator struct {
 	// clientsDiscovered records which clients' configs have been
 	// announced, for the same reason and with the same reset.
 	clientsDiscovered map[string]bool
+	// clientsEpoch counts the resets of clientsDiscovered. An announcement
+	// under way during a reset carries the older number and does not mark
+	// its client as done.
+	clientsEpoch int
+	// liveCaps is each capability as [Coordinator.syncCapabilities] last
+	// saw it.
+	liveCaps map[unifi.Capability]bool
+	// everLive holds the capabilities that were available at least once in
+	// this process, see [Coordinator.offered].
+	everLive sync.Map
 
 	// diag is the coordinator's part of the diagnostic reports (diag.go).
 	diag diagState
@@ -348,6 +358,7 @@ func New(d Deps) *Coordinator {
 		reconcileTimeout:  defaultReconcileTimeout,
 		reconcileWindow:   defaultReconcileWindow,
 		clientsDiscovered: make(map[string]bool),
+		liveCaps:          make(map[unifi.Capability]bool),
 		diag:              newDiagState(d.Reports, append(slices.Clone(d.Identifiers), diag.SiteIdentifiers(d.Site.ID, d.Site.Name, d.Site.Internal)...)),
 	}
 	if d.Cfg.HASSEnable {
@@ -567,12 +578,16 @@ func (c *Coordinator) resetPlanes() {
 func (c *Coordinator) rediscoverOnReconnect() {
 	c.healthDiscovered.Store(false)
 	c.mu.Lock()
-	clear(c.clientsDiscovered)
+	c.resetClientsDiscoveredLocked()
 	c.mu.Unlock()
-	select {
-	case c.nudgeStatic <- struct{}{}:
-	default: // one pending refresh is enough
-	}
+	c.nudge(c.nudgeStatic)
+}
+
+// resetClientsDiscoveredLocked makes every client be announced again with
+// its next poll. The caller holds mu.
+func (c *Coordinator) resetClientsDiscoveredLocked() {
+	clear(c.clientsDiscovered)
+	c.clientsEpoch++
 }
 
 // AnnounceOffline publishes the retained `<name>/connected` 0 during a
@@ -585,23 +600,23 @@ func (c *Coordinator) AnnounceOffline(ctx context.Context) {
 	}
 }
 
-// Run starts the poll loops and blocks until ctx is cancelled or a loop
-// fails fatally.
+// Run starts the poll loops and blocks until ctx is cancelled.
 //
 // The loops are deliberately independent: a console that stops
 // answering the statistics endpoint must not stop device state from
-// being published. Only an unrecoverable condition aborts — the console
-// refuses the credentials (401) or the permission (403), see [fatal] —
-// because retrying that forever would just hammer the console while
-// publishing nothing.
+// being published, and none of them ends the daemon, not even when the
+// console refuses the API key — see [Coordinator.loopWithNudge]. Only
+// the very first read is different: a refusal there is a setting that is
+// wrong from the start, and Run returns it.
 func (c *Coordinator) Run(ctx context.Context) error {
 	c.primeStore()
+	c.syncCapabilities()
 
 	// Prime the caches before the fast loops start, so the first device
 	// publish already carries ports, radios and uplinks rather than
 	// briefly announcing a flat topology.
 	if err := c.refreshStatic(ctx); err != nil {
-		if fatal(err) {
+		if refused(err) {
 			return err
 		}
 		c.log.Warn("coordinator.initial_static_failed", slog.String("err", err.Error()))
@@ -683,18 +698,45 @@ func (c *Coordinator) primeStore() {
 		return
 	}
 	c.store.SetSite(c.site, c.info)
-	for _, cap := range []unifi.Capability{
+}
+
+// syncCapabilities compares the classic layer's capabilities with what
+// the coordinator last saw and acts on a difference. The facade switches
+// them off and on by itself, while the entities that need one are
+// announced once: a capability that comes up only after the start would
+// otherwise get its entities with the next restart.
+//
+// A capability that went away takes no entity with it. It is expected
+// back, and an entity that comes and goes with it would lose its place in
+// automations.
+func (c *Coordinator) syncCapabilities() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	gained := make(map[unifi.Capability]bool)
+	for _, capability := range []unifi.Capability{
 		unifi.CapHealth, unifi.CapClientDetails, unifi.CapPortPower,
 		unifi.CapClientBlock, unifi.CapDeviceLocate, unifi.CapWLANToggle,
 	} {
-		c.store.SetCapability(string(cap), c.caps.Has(cap))
+		live := c.caps.Has(capability)
+		before, known := c.liveCaps[capability]
+		c.liveCaps[capability] = live
+		gained[capability] = known && live && !before
+		if c.store != nil && (!known || live != before) {
+			c.store.SetCapability(string(capability), live)
+		}
+	}
+
+	if gained[unifi.CapClientDetails] || gained[unifi.CapClientBlock] {
+		c.resetClientsDiscoveredLocked()
+	}
+	if gained[unifi.CapDeviceLocate] || gained[unifi.CapWLANToggle] {
+		c.nudge(c.nudgeStatic)
 	}
 }
 
-// loop runs fn immediately and then on every tick.
-//
-// A non-fatal error is logged and the loop continues — a console
-// rebooting after a firmware update must not take the daemon with it.
+// loop runs fn immediately and then on every tick, see
+// [Coordinator.loopWithNudge].
 func (c *Coordinator) loop(ctx context.Context, name string, every time.Duration, fn func(context.Context) error) error {
 	return c.loopWithNudge(ctx, name, every, nil, fn)
 }
@@ -705,6 +747,13 @@ func (c *Coordinator) loop(ctx context.Context, name string, every time.Duration
 // instead of up to a poll interval later: after restarting a device or
 // blocking a client, waiting 60 seconds for the state to catch up makes
 // the Home Assistant entity look broken (CONCEPT.md §9).
+//
+// An error is logged and the loop continues — a console rebooting after
+// a firmware update must not take the daemon with it. A refused key or
+// permission continues too, because ending would end every other loop
+// and the web UI that explains the refusal with it, but it is asked again
+// less and less often: see [refusalTicks]. A nudge does not wait for
+// that; somebody just did something.
 func (c *Coordinator) loopWithNudge(
 	ctx context.Context,
 	name string,
@@ -712,33 +761,42 @@ func (c *Coordinator) loopWithNudge(
 	nudge <-chan struct{},
 	fn func(context.Context) error,
 ) error {
+	refusals, skip := 0, 0
 	run := func() error {
 		done := c.pollAttempt(name)
 		err := fn(ctx)
+		c.syncCapabilities()
 		if done != nil && ctx.Err() == nil {
 			done(err, diagreport.Attr{Key: "loop", Value: name}, diagreport.Attr{Key: "interval", Value: every.String()})
 		}
-		switch {
-		case err == nil:
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !refused(err) {
+			refusals, skip = 0, 0
+		}
+		if err == nil {
 			if c.store != nil {
 				c.store.PollSucceeded(name, time.Now())
 			}
 			return nil
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case fatal(err):
-			c.log.Error("coordinator.loop_fatal",
-				slog.String("loop", name), slog.String("err", err.Error()))
-			return err
-		default:
+		}
+		if refused(err) {
+			refusals++
+			ticks := refusalTicks(refusals, every)
+			skip = ticks - 1
+			c.log.Error("coordinator.loop_refused",
+				slog.String("loop", name), slog.String("err", err.Error()),
+				slog.Duration("retry_in", time.Duration(ticks)*every))
+		} else {
 			c.log.Warn("coordinator.loop_error",
 				slog.String("loop", name), slog.String("err", err.Error()))
-			if c.store != nil {
-				c.store.PollFailed(name, err, time.Now())
-			}
-			c.publishError(ctx, name, err)
-			return nil
 		}
+		if c.store != nil {
+			c.store.PollFailed(name, err, time.Now())
+		}
+		c.publishError(ctx, name, err)
+		return nil
 	}
 
 	if err := run(); err != nil {
@@ -752,6 +810,10 @@ func (c *Coordinator) loopWithNudge(
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
+			if skip > 0 {
+				skip--
+				continue
+			}
 			if err := run(); err != nil {
 				return err
 			}
@@ -765,13 +827,36 @@ func (c *Coordinator) loopWithNudge(
 	}
 }
 
-// fatal reports whether an error means retrying is pointless: the
-// console rejected the credentials, or the account behind them lacks a
-// permission. Neither fixes itself, and a loop retrying it forever
-// publishes nothing while producing an endless stream of failed
-// requests.
-func fatal(err error) bool {
+// refused reports whether the console rejected the credentials, or the
+// account behind them lacks a permission. Somebody has to change that on
+// the console, so asking again right away is pointless.
+func refused(err error) bool {
 	return errors.Is(err, unifi.ErrUnauthorized) || errors.Is(err, unifi.ErrForbidden)
+}
+
+// maxRefusalPause bounds the pause between two tries of a loop the
+// console refuses. A loop with a longer interval keeps its interval.
+const maxRefusalPause = 15 * time.Minute
+
+// refusalTicks is how many of its intervals a loop waits after the given
+// number of refusals in a row: one, two, four, up to [maxRefusalPause].
+func refusalTicks(refusals int, every time.Duration) int {
+	most := max(1, int(maxRefusalPause/every))
+	ticks := 1
+	for range refusals - 1 {
+		if ticks *= 2; ticks >= most {
+			return most
+		}
+	}
+	return min(ticks, most)
+}
+
+// nudge pulls a loop's next run forward. One pending run is enough.
+func (c *Coordinator) nudge(loop chan<- struct{}) {
+	select {
+	case loop <- struct{}{}:
+	default:
+	}
 }
 
 // refreshStatic reloads the slowly-changing data: device details, the
@@ -966,7 +1051,7 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 		g.Go(func() error {
 			stats, err := c.src.DeviceStats(gctx, c.site.ID, d.ID)
 			if err != nil {
-				if fatal(err) {
+				if refused(err) {
 					return err
 				}
 				c.log.Warn("coordinator.device_stats_failed",
@@ -991,7 +1076,7 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 // the console client's own limit.
 const statsConcurrency = 4
 
-// publishError surfaces a non-fatal loop failure as the status item
+// publishError surfaces a loop failure as the status item
 // `<name>/status/bridge/error`: a status object whose `val` is the loop
 // and the error, not retained — a stale error message outliving the
 // condition it described is worse than no message, and spec §3.2 says

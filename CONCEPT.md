@@ -40,8 +40,9 @@ Assistant auto-discovery and a write-back channel for commands.
 A UniFi-side problem is not a reason to stop. An unreachable console, an
 expired session cookie, a changed response schema or a rate limit are
 expected conditions that lead to degraded operation. The one exception is a
-console that refuses the credentials: a `401` or `403` in a poll loop ends
-the daemon (§8.4).
+console that refuses the credentials at startup: that is a wrong setting, and
+the daemon ends with it. Refused later on, it keeps running and tries again
+(§8.4).
 
 ---
 
@@ -342,7 +343,7 @@ type Device struct {
     AdoptedAt    time.Time
     UplinkID     string     // uplink.deviceId — a UUID, NOT the MAC (§3.4)
     UplinkMAC    MAC        // resolved by the coordinator; empty on the gateway
-    Features     []string   // "switching", "accessPoint" — drives which entities make sense
+    Features     []string   // "switching", "accessPoint", "gateway" — drives which entities make sense
     Locating     bool       // the locate LED, classic layer only
     Ports        []Port
     Radios       []Radio
@@ -553,7 +554,7 @@ Status under `unifi/status/<site>/device/<mac>/`, commands under
 | `port/<idx>/state`              | out       | ✅     | `UP` \| `DOWN`                        | |
 | `port/<idx>/speed`              | out       | ✅     | Mbit/s                                | |
 | `port/<idx>/poe`                | out       | ✅     | `true` \| `false`                     | `ON`/`OFF` |
-| `port/<idx>/poe/power_w`        | out       | ✅     | `7.4` (classic layer only)            | |
+| `port/<idx>/poe/power_w`        | out       | ✅     | `7.4` (classic layer only); no value while the port delivers no power | |
 | `radio/<band>/channel`          | out       | ✅     | `36`                                  | |
 | `radio/<band>/tx_retries`       | out       | ✅     | percent                               | |
 | **`cmd/restart`**               | **in**    | —      | any non-empty payload → restart       | same |
@@ -868,10 +869,10 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   still tidied.
 - **HA birth message:** the daemon subscribes to `HASS_BIRTH_TOPIC`
   (default `homeassistant/status`, whatever `HASS_BASE_TOPIC` is) and
-  republishes the infrastructure devices' configs `HASS_BIRTH_GRACETIME`
-  seconds after HA announces `online`. The configs are retained, so this
-  only matters for a broker that no longer holds them; a reconnect to the
-  broker republishes every class.
+  republishes every announced config (devices, clients, SSID switches, site
+  health) `HASS_BIRTH_GRACETIME` seconds after HA announces `online`. The
+  configs are retained, so this only matters for a broker that no longer
+  holds them; a reconnect to the broker republishes every class too.
 
 ### 6.6 One config per entity, not a device bundle
 
@@ -943,6 +944,7 @@ production:
 | `CLIENTS.VLANS`/`NETWORKS` non-empty                                     | fine — works officially via IP-subnet mapping (§2.2) |
 | `CONTROLS.CLIENT_BLOCK`/`WLAN_ENABLE`/`DEVICE_LOCATE` ⇒ `CLASSIC_ENABLE` | error     |
 | `MQTT_TLS_INSECURE` or `MQTT_TLS_CA` without `MQTT_TLS`                  | warning   |
+| `MQTT_TLS` with `MQTT_PORT` 1883 written out (left out, it is 8883)      | warning   |
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |
 | `MQTT_SERVER` not a bare host name / IP address                          | error     |
 | `MQTT_SSL` / `MQTT_SSL_INSECURE` set (renamed to `MQTT_TLS*`)            | error     |
@@ -980,7 +982,7 @@ drop all of them.
 | `static`  | 3600 s  | network catalogue **with subnets**, WLAN catalogue, **device details** (ports, radios, uplink) |
 
 Each loop is its own goroutine under an `errgroup`. An error in one loop does
-**not** stop the others, except a refused credential (§8.4).
+**not** stop the others, a refused credential included (§8.4).
 
 ### 8.2 The N+1 problem, twice over
 
@@ -1036,9 +1038,21 @@ a broker that lost its retained store. The key is ignored if still set.
   jitter.
 - Both are tried `HTTP_RETRIES` times; then the request has failed and the
   loop goes on at its normal cadence.
-- `401`/`403` in a poll loop → **the daemon ends** with that error: the
-  credentials or the role behind them are wrong, and retrying will not help.
+- `401`/`403` at startup → **the daemon ends** with that error: the
+  credentials or the role behind them are wrong.
+- `401`/`403` in a poll loop later on → the loop skips more and more of its
+  turns, up to 15 minutes, until the console lets it in again. The other
+  loops, the web UI and the reports that explain the refusal keep running.
 - `401`/`api.err.LoginRequired` on the classic API → one re-login attempt.
+- A classic call that fails switches its capability off, a login that fails
+  all of them. It is tried again after 1 minute, then after twice as long
+  each time, up to 30 minutes.
+- A classic login the console **refuses** (credentials, second factor, `429`)
+  counts once for all capabilities, also when it was the re-login of a
+  single call. UniFi OS locks an account after too many failed logins, so
+  the next try waits 15 minutes, then twice as long each time, up to 6
+  hours, or as long as `Retry-After` says when that is longer. Commands do
+  not log in meanwhile; they are rejected with the reason. The entities stay.
 
 ---
 
@@ -1047,8 +1061,8 @@ a broker that lost its retained store. The key is ignored if still set.
 | Situation                     | Behaviour                                                                                                                                   |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | Console unreachable           | backoff retry, publish `unifi/status/bridge/error`; a failed device poll sets `unifi/connected` to `1`, so entities are unavailable until the console answers |
-| API key invalid               | fatal, at startup and at runtime (§8.4)                                                                                                     |
-| Classic login fails           | warning, disable classic capabilities, the official path keeps running                                                                       |
+| API key invalid               | fatal at startup; later `unifi/connected` `1`, a report, and retries with a growing pause (§8.4)                                            |
+| Classic login fails           | warning, classic capabilities off until a retry succeeds (§8.4), the official path keeps running                                            |
 | Unknown response field        | ignore (`json.Decoder` without `DisallowUnknownFields`)                                                                                     |
 | Expected field missing        | zero value — not an error                                                                                                                   |
 | MQTT broker gone              | the `go-mqtt` lifecycle reconnects; the `Breaker` keeps publishes from hanging on the ack timeout                                            |

@@ -60,6 +60,11 @@ type publisher struct {
 	state *hapub.StatePublisher
 	log   *slog.Logger
 
+	// configMu serialises everything written to the config topics, so
+	// that [publisher.resendConfigs] cannot bring an entity back which a
+	// poll loop is removing at that moment. Taken before mu.
+	configMu sync.Mutex
+
 	mu sync.Mutex
 	// lastConfig holds the discovery config payload last sent per topic.
 	// The state plane's equivalent lives inside [hapub.StatePublisher].
@@ -222,6 +227,8 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 	if p.out == nil {
 		return ErrNoPublisher
 	}
+	p.configMu.Lock()
+	defer p.configMu.Unlock()
 
 	if payload != nil {
 		p.mu.Lock()
@@ -266,6 +273,41 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 	p.published[topic] = true
 	p.mu.Unlock()
 	return nil
+}
+
+// resendConfigs publishes every currently announced discovery config
+// again, unchanged, and reports how many went out. A config that was
+// announced and never accepted by the broker is not among them: whoever
+// announces it tries again itself.
+func (p *publisher) resendConfigs(ctx context.Context) (int, error) {
+	if p.out == nil {
+		return 0, ErrNoPublisher
+	}
+	sent := 0
+	for _, topic := range slices.Sorted(maps.Keys(p.announcedConfigs())) {
+		ok, err := p.resendConfig(ctx, topic)
+		if err != nil {
+			return sent, err
+		}
+		if ok {
+			sent++
+		}
+	}
+	return sent, nil
+}
+
+func (p *publisher) resendConfig(ctx context.Context, topic string) (bool, error) {
+	p.configMu.Lock()
+	defer p.configMu.Unlock()
+
+	p.mu.Lock()
+	last, sent := p.lastConfig[topic]
+	announced := p.configs[topic]
+	p.mu.Unlock()
+	if !sent || !announced {
+		return false, nil
+	}
+	return true, p.out.Publish(ctx, topic, last.payload, mqtt.QoS1, true)
 }
 
 // announcedConfigs is the set of discovery config topics currently

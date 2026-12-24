@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -941,6 +942,50 @@ func TestNetworkDetailFailureDegradesGracefully(t *testing.T) {
 	// Its neighbours are unaffected.
 	if len(byName["Default"].Subnets) == 0 {
 		t.Error("Default lost its subnets because a different network failed")
+	}
+}
+
+// Only the device list names the gateway feature; the detail response has
+// no field for it. A gateway of a product line the daemon does not know
+// must stay one after the details are read.
+func TestGatewayFeatureSurvivesTheDetails(t *testing.T) {
+	t.Parallel()
+
+	const id = "11111111-1111-4111-8111-111111111111"
+	common := `"id":"` + id + `","macAddress":"00:00:5E:00:53:01","ipAddress":"192.0.2.1",
+		"name":"Router","model":"Future Router 9","state":"ONLINE"`
+	answers := map[string]string{
+		osPrefix + "/v1/info": `{"applicationVersion":"10.6.97"}`,
+		sitePath("/devices"): `{"offset":0,"limit":200,"count":1,"totalCount":1,"data":[{` + common +
+			`,"features":["switching","gateway"],"interfaces":["ports"]}]}`,
+		sitePath("/devices/" + id): `{` + common + `,"features":{"switching":{}},"interfaces":{"ports":[{"idx":1,"state":"UP"}]}}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	c := newClient(t, srv.URL, 0)
+	if _, err := c.Probe(t.Context()); err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+
+	devices, err := c.DevicesWithDetails(t.Context(), siteID)
+	if err != nil {
+		t.Fatalf("DevicesWithDetails: %v", err)
+	}
+	if len(devices) != 1 || len(devices[0].Ports) != 1 {
+		t.Fatalf("got %+v, want one device with its port", devices)
+	}
+	if got := devices[0].Type; got != model.DeviceGateway {
+		t.Errorf("Type = %q, want %q", got, model.DeviceGateway)
+	}
+	if got, want := devices[0].Features, []string{"switching", "gateway"}; !slices.Equal(got, want) {
+		t.Errorf("Features = %v, want %v", got, want)
 	}
 }
 

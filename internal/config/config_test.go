@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -238,10 +240,33 @@ func TestMQTTTLSPicksTheTLSPort(t *testing.T) {
 		t.Errorf("MQTTBrokerURL() = %q, want %q", got, want)
 	}
 
-	// An explicit port must survive.
-	cfg = mustLoad(t, minimal+"MQTT_TLS: true\nMQTT_PORT: 9999\n", nil)
-	if cfg.MQTTPort != 9999 {
-		t.Errorf("MQTTPort = %d, want the explicit 9999", cfg.MQTTPort)
+	// An explicit port must survive, 1883 included: a broker may well
+	// speak TLS there.
+	for _, port := range []int{9999, 1883} {
+		cfg = mustLoad(t, fmt.Sprintf("%sMQTT_TLS: true\nMQTT_PORT: %d\n", minimal, port), nil)
+		if cfg.MQTTPort != port {
+			t.Errorf("config file: MQTTPort = %d, want the explicit %d", cfg.MQTTPort, port)
+		}
+		cfg = mustLoad(t, minimal+"MQTT_TLS: true\n", MapEnv{"UNIFI_MQTT_PORT": strconv.Itoa(port)})
+		if cfg.MQTTPort != port {
+			t.Errorf("environment: MQTTPort = %d, want the explicit %d", cfg.MQTTPort, port)
+		}
+	}
+}
+
+// TLS on the plaintext port is far more often a leftover than a choice,
+// so it is taken as written and said at startup.
+func TestTLSOnThePlaintextPortWarns(t *testing.T) {
+	t.Parallel()
+
+	warned := func(cfg *Config) bool {
+		return slices.ContainsFunc(cfg.Warnings(), func(w string) bool { return strings.Contains(w, "MQTT_PORT") })
+	}
+	if !warned(mustLoad(t, minimal+"MQTT_TLS: true\nMQTT_PORT: 1883\n", nil)) {
+		t.Error("no warning for MQTT_TLS on port 1883")
+	}
+	if warned(mustLoad(t, minimal+"MQTT_TLS: true\n", nil)) || warned(mustLoad(t, minimal+"MQTT_PORT: 1883\n", nil)) {
+		t.Error("a warning about MQTT_PORT where nothing is odd")
 	}
 }
 

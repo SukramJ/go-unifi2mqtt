@@ -6,6 +6,8 @@ package coordinator
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
+	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
 )
 
 // fakeSubscriber captures the handler so tests can deliver a birth
@@ -65,6 +68,79 @@ HASS_BIRTH_GRACETIME: 1
 		t.Fatalf("config: %v", err)
 	}
 	return cfg
+}
+
+// A birth brings back every entity, not only the devices': clients, the
+// SSID switches and site health are announced once each and would stay
+// missing until the daemon restarts.
+func TestHomeAssistantBirthRepublishesEverything(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		cfg := clientConfig(t, `
+HASS_BIRTH_GRACETIME: 1
+CLASSIC_ENABLE: true
+CLASSIC_USERNAME: admin
+CLASSIC_PASSWORD: pw
+CONTROLS:
+  ENABLE: true
+  CLIENT_BLOCK: true
+  WLAN_ENABLE: true
+`)
+		caps := &gainedCaps{}
+		caps.set(true, unifi.CapHealth, unifi.CapClientDetails, unifi.CapPortPower, unifi.CapClientBlock, unifi.CapWLANToggle)
+		h := newHarnessWith(t, cfg, caps)
+		h.src.health = sampleHealth()
+		withClients(t, h)
+		startRun(t, h)
+
+		before := h.broker.topicsWithPrefix("homeassistant/")
+		for _, part := range []string{"unifi_client_", "/wlan_wlan-1/", "/wan_", "unifi_00005e005302"} {
+			if !slices.ContainsFunc(slices.Collect(maps.Keys(before)), func(topic string) bool {
+				return strings.Contains(topic, part)
+			}) {
+				t.Fatalf("no config with %q announced at startup; the test would prove nothing", part)
+			}
+		}
+
+		h.broker.reset()
+		h.c.rediscover <- struct{}{}
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		after := h.broker.topicsWithPrefix("homeassistant/")
+		missing := 0
+		for topic := range before {
+			if !after[topic] {
+				missing++
+				t.Logf("missing after the birth: %s", topic)
+			}
+		}
+		if missing > 0 {
+			t.Errorf("%d of %d configs were not republished after the birth message", missing, len(before))
+		}
+	})
+}
+
+// An entity taken away stays away: a birth republishes what is announced
+// now, not what once was.
+func TestBirthDoesNotReviveRemovedEntities(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, hassConfig(t))
+	if err := h.c.refreshStatic(t.Context()); err != nil {
+		t.Fatalf("refreshStatic: %v", err)
+	}
+	h.c.forgetDiscovery(t.Context(), swMAC)
+	h.broker.reset()
+	h.c.reannounce(t.Context())
+	for topic := range h.broker.topicsWithPrefix("homeassistant/") {
+		if strings.Contains(topic, "00005e005302") {
+			t.Errorf("%s was removed and came back with the birth message", topic)
+		}
+	}
+	if len(h.broker.topicsWithPrefix("homeassistant/")) == 0 {
+		t.Error("nothing was republished")
+	}
 }
 
 func TestDiscoveryPublishedFromStaticLoop(t *testing.T) {

@@ -164,6 +164,10 @@ func TestDeviceTypeFrom(t *testing.T) {
 		{"express", []string{"switching", "accessPoint"}, "UX", DeviceGateway},
 		{"lowercase model", []string{"switching"}, "udr", DeviceGateway},
 
+		// The feature settles it for a product line this code has not
+		// heard of.
+		{"gateway of an unknown line", []string{"switching", "accessPoint", "gateway"}, "Future Router 9", DeviceGateway},
+
 		{"switch", []string{"switching"}, "USW-Pro-24-PoE", DeviceSwitch},
 		{"access point", []string{"accessPoint"}, "U6-Pro", DeviceAccessPoint},
 		{"ap that also switches", []string{"switching", "accessPoint"}, "U6-Enterprise-IW", DeviceAccessPoint},

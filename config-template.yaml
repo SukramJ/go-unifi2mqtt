@@ -52,8 +52,10 @@ HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as R
 #   - per-client SSID, signal strength, hostname and the blocked flag
 #   - PoE power draw in watts per port
 #   - blocking clients, the locate LED and switching an SSID (see CONTROLS below)
-# A login failure here is not fatal: those capabilities stay unavailable
-# and the daemon keeps running on the official API alone.
+# A login failure here is not fatal: those capabilities stay unavailable,
+# the daemon keeps running on the official API alone and tries the login
+# again from time to time; after a refused one it waits 15 minutes to 6
+# hours, so that the console does not lock the account.
 CLASSIC_ENABLE: false
 CLASSIC_USERNAME: "" # LOCAL UniFi admin (not a Ubiquiti SSO login); 2FA must be off
 CLASSIC_PASSWORD: "" # (override: env UNIFI_CLASSIC_PASSWORD)
@@ -62,7 +64,9 @@ CLASSIC_PASSWORD: "" # (override: env UNIFI_CLASSIC_PASSWORD)
 # MQTT
 # ---------------------------------------------------------------------------
 MQTT_SERVER: localhost # Broker host name or IP only — no scheme, no port
-MQTT_PORT: 1883 # 1883 plain · 8883 when MQTT_TLS is true
+# Without this line 1883 is used, or 8883 when MQTT_TLS is true. A port
+# written here is used as it is.
+# MQTT_PORT: 1883
 MQTT_LOGIN: "" # (override: env UNIFI_MQTT_LOGIN)
 MQTT_PASSWORD: "" # (override: env UNIFI_MQTT_PASSWORD)
 # The instance name: first level of every topic (mqtt-smarthome 2.0,
@@ -196,10 +200,10 @@ CONTROLS:
   ENABLE: false
   DEVICE_RESTART: true # Button: restart an adopted device
   PORT_POWER_CYCLE: true # Button per PoE port: power-cycle
-  DEVICE_LOCATE: true # Switch: flash the device's locate LED (classic API)
+  DEVICE_LOCATE: false # Switch: flash the device's locate LED (classic API)
   CLIENT_BLOCK: false # Switch per client: block/unblock (classic API)
   WLAN_ENABLE: false # Switch per WLAN: enable/disable (classic API)
-  GUEST_AUTHORIZE: false # Button per client: authorize guest access
+  GUEST_AUTHORIZE: true # Button per client: authorize guest access
 
 # ---------------------------------------------------------------------------
 # Web UI (optional status / health dashboard)

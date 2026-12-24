@@ -7,8 +7,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
@@ -61,12 +64,18 @@ type stubClassic struct {
 	details       map[model.MAC]model.Client
 	deviceDetails map[model.MAC]model.DeviceDetail
 
+	loginCalls  atomic.Int32
+	healthCalls atomic.Int32
 	detailCalls atomic.Int32
 }
 
-func (s *stubClassic) Login(context.Context) error { return s.loginErr }
+func (s *stubClassic) Login(context.Context) error {
+	s.loginCalls.Add(1)
+	return s.loginErr
+}
 
 func (s *stubClassic) Health(context.Context, string) (model.Health, error) {
+	s.healthCalls.Add(1)
 	if s.healthErr != nil {
 		return model.Health{}, s.healthErr
 	}
@@ -344,5 +353,154 @@ func TestObserverHearsTheSwitches(t *testing.T) {
 	want := []heard{{unifi.CapLogin, false}, {unifi.CapHealth, true}}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("heard %v, want %v", got, want)
+	}
+}
+
+// allCapabilities is everything the classic layer adds.
+var allCapabilities = []unifi.Capability{
+	unifi.CapHealth, unifi.CapClientDetails, unifi.CapPortPower,
+	unifi.CapClientBlock, unifi.CapDeviceLocate, unifi.CapWLANToggle,
+}
+
+// A classic endpoint that failed once comes back without a restart: the
+// call is tried again after a pause, and its success switches the
+// capability back on.
+func TestDegradedCapabilityComesBack(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		classic := &stubClassic{
+			detailsErr: errors.New("controller restarting"),
+			details:    map[model.MAC]model.Client{phoneMAC: {SSID: "HomeNet"}},
+		}
+		f, _ := newFacade(t, classic)
+		f.StartClassic(t.Context())
+
+		if _, err := f.Clients(t.Context(), "site"); err != nil {
+			t.Fatalf("Clients: %v", err)
+		}
+		if f.Has(unifi.CapClientDetails) {
+			t.Fatal("the capability stayed available after a failure")
+		}
+
+		classic.detailsErr = nil
+		time.Sleep(time.Hour)
+		clients, err := f.Clients(t.Context(), "site")
+		if err != nil {
+			t.Fatalf("Clients: %v", err)
+		}
+		if got := clients[0].SSID; got != "HomeNet" {
+			t.Errorf("SSID = %q an hour after the endpoint recovered, want HomeNet", got)
+		}
+		if !f.Has(unifi.CapClientDetails) {
+			t.Error("the capability did not come back after the endpoint recovered")
+		}
+	})
+}
+
+// The pause between two tries grows and has a ceiling, so an endpoint
+// that never answers costs a few requests an hour, not one per poll.
+func TestRetriesOfADegradedCapabilityThinOut(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		classic := &stubClassic{healthErr: errors.New("boom")}
+		f, _ := newFacade(t, classic)
+		f.StartClassic(t.Context())
+
+		start := time.Now()
+		var tries []time.Duration
+		for time.Since(start) < 2*time.Hour {
+			before := classic.healthCalls.Load()
+			_, err := f.Health(t.Context(), "site")
+			if err == nil {
+				t.Fatal("Health succeeded against a failing endpoint")
+			}
+			if classic.healthCalls.Load() != before {
+				tries = append(tries, time.Since(start))
+			}
+			// Only the failure that switches the capability off is one the
+			// caller has to report.
+			if len(tries) > 1 && !errors.Is(err, unifi.ErrCapabilityUnavailable) {
+				t.Fatalf("a repeated failure returned %v, want ErrCapabilityUnavailable", err)
+			}
+			time.Sleep(10 * time.Second)
+		}
+
+		want := []time.Duration{
+			0, 1 * time.Minute, 3 * time.Minute, 7 * time.Minute, 15 * time.Minute, 31 * time.Minute,
+			61 * time.Minute, 91 * time.Minute,
+		}
+		if !slices.Equal(tries, want) {
+			t.Errorf("tried at %v, want %v", tries, want)
+		}
+	})
+}
+
+// A login refused at startup is tried again too, and brings everything
+// it had taken away back at once.
+func TestFailedLoginIsTriedAgain(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		classic := &stubClassic{loginErr: errors.New("console restarting")}
+		f, _ := newFacade(t, classic)
+		f.StartClassic(t.Context())
+		for _, c := range allCapabilities {
+			if f.Has(c) {
+				t.Errorf("capability %s survived a failed login", c)
+			}
+		}
+
+		classic.loginErr = nil
+		time.Sleep(time.Hour)
+		if _, err := f.Health(t.Context(), "site"); err != nil {
+			t.Errorf("Health an hour after the login works again: %v", err)
+		}
+		for _, c := range allCapabilities {
+			if !f.Has(c) {
+				t.Errorf("capability %s did not come back with the login", c)
+			}
+		}
+	})
+}
+
+// Several poll loops share the facade. When a retry of the login is due
+// only one of them makes it; the others keep reading the official API.
+func TestOnlyOneCallerRetriesTheLogin(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		classic := &stubClassic{loginErr: errors.New("bad credentials")}
+		f, _ := newFacade(t, classic)
+		f.StartClassic(t.Context())
+		time.Sleep(time.Minute)
+
+		for range 4 {
+			go func() { _, _ = f.Clients(t.Context(), "site") }()
+			go func() { _, _ = f.DevicesWithDetails(t.Context(), "site") }()
+			go func() { _, _ = f.Health(t.Context(), "site") }()
+		}
+		synctest.Wait()
+		if got := classic.loginCalls.Load(); got != 2 {
+			t.Errorf("the login was tried %d times, want 2: at startup and once for the due retry", got)
+		}
+	})
+}
+
+// A poll cut short by the daemon's own shutdown says nothing about the
+// classic layer.
+func TestCancelledCallDoesNotDegrade(t *testing.T) {
+	t.Parallel()
+
+	f, _ := newFacade(t, &stubClassic{healthErr: context.Canceled})
+	f.StartClassic(t.Context())
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := f.Health(ctx, "site"); !errors.Is(err, context.Canceled) {
+		t.Errorf("Health = %v, want the cancellation", err)
+	}
+	if !f.Has(unifi.CapHealth) {
+		t.Error("a cancelled call switched site health off")
 	}
 }

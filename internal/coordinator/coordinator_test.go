@@ -21,6 +21,7 @@ import (
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
+	"github.com/SukramJ/go-unifi2mqtt/internal/state"
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
 )
 
@@ -983,20 +984,337 @@ func TestNonFatalErrorKeepsLoopAlive(t *testing.T) {
 	h.broker.mu.Unlock()
 }
 
-// An invalid API key cannot fix itself. Retrying forever would hammer
-// the console while publishing nothing, so it has to stop the loop.
-func TestFatalErrorStopsLoop(t *testing.T) {
+// set changes the stub console while the loops read it.
+func (s *fakeSource) set(change func(s *fakeSource)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(s)
+}
+
+// startRun starts the daemon's loops in a synctest bubble and returns a
+// function reporting whether Run has ended, and with what.
+func startRun(t *testing.T, h *harness) (ended func() (error, bool)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- h.c.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		synctest.Wait()
+		h.c.Close()
+	})
+	synctest.Wait()
+	return func() (error, bool) {
+		select {
+		case err := <-done:
+			return err, true
+		default:
+			return nil, false
+		}
+	}
+}
+
+// A console that refuses the key or the permission while the daemon runs
+// does not end it: the key may be about to be put back, the console in
+// the middle of an update. The daemon says so on `connected` and carries
+// on once it is let in again.
+func TestRefusalWhileRunningDoesNotEndTheDaemon(t *testing.T) {
+	t.Parallel()
+
+	for name, refusal := range map[string]error{
+		"unauthorized": unifi.ErrUnauthorized,
+		"forbidden":    unifi.ErrForbidden,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t, nil)
+				ended := startRun(t, h)
+				if got, _ := h.broker.latest("unifi/connected"); got != "2" {
+					t.Fatalf("connected = %q after a good start, want 2", got)
+				}
+
+				h.src.set(func(s *fakeSource) { s.devicesErr, s.detailsErr, s.statsErr = refusal, refusal, refusal })
+				time.Sleep(3 * time.Hour)
+				synctest.Wait()
+				if err, over := ended(); over {
+					t.Fatalf("the daemon ended with %v", err)
+				}
+				if got, _ := h.broker.latest("unifi/connected"); got != "1" {
+					t.Errorf("connected = %q while the console refuses, want 1", got)
+				}
+
+				h.src.set(func(s *fakeSource) { s.devicesErr, s.detailsErr, s.statsErr = nil, nil, nil })
+				time.Sleep(15 * time.Minute)
+				synctest.Wait()
+				if got, _ := h.broker.latest("unifi/connected"); got != "2" {
+					t.Errorf("connected = %q after the console lets the daemon in again, want 2", got)
+				}
+			})
+		})
+	}
+}
+
+// A refusal of the classic account takes site health away and nothing
+// else.
+func TestClassicRefusalOnlyTakesSiteHealth(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, healthConfig(t))
+		h.src.set(func(s *fakeSource) { s.healthErr = unifi.ErrForbidden })
+		ended := startRun(t, h)
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if err, over := ended(); over {
+			t.Fatalf("the daemon ended with %v", err)
+		}
+		if got, _ := h.broker.latest("unifi/connected"); got != "2" {
+			t.Errorf("connected = %q, want 2: the console itself answers", got)
+		}
+	})
+}
+
+// A wrong key at startup is a mistake somebody is looking at right now:
+// the daemon ends with the reason instead of running without data.
+func TestRefusalAtStartupEndsTheDaemon(t *testing.T) {
 	t.Parallel()
 
 	h := newHarness(t, nil)
-	h.src.devicesErr = unifi.ErrUnauthorized
-
-	err := h.c.loop(t.Context(), "devices", time.Hour, h.c.refreshDevices)
-	if !errors.Is(err, unifi.ErrUnauthorized) {
-		t.Errorf("loop returned %v, want ErrUnauthorized", err)
+	defer h.c.Close()
+	h.src.detailsErr = unifi.ErrUnauthorized
+	if err := h.c.Run(t.Context()); !errors.Is(err, unifi.ErrUnauthorized) {
+		t.Errorf("Run returned %v, want ErrUnauthorized", err)
 	}
-	if got := h.src.callCount("Devices"); got != 1 {
-		t.Errorf("made %d attempts on an invalid key, want 1", got)
+}
+
+// A refused loop asks less and less often, and a command's nudge still
+// gets an answer at once.
+func TestRefusedLoopThinsOut(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		start := time.Now()
+		var mu sync.Mutex
+		var tries []time.Duration
+		nudge := make(chan struct{}, 1)
+		go func() {
+			_ = h.c.loopWithNudge(ctx, "devices", time.Minute, nudge, func(context.Context) error {
+				mu.Lock()
+				defer mu.Unlock()
+				tries = append(tries, time.Since(start))
+				if time.Since(start) >= time.Hour {
+					return nil
+				}
+				return unifi.ErrUnauthorized
+			})
+		}()
+		time.Sleep(50*time.Minute + time.Second)
+		nudge <- struct{}{}
+		time.Sleep(15*time.Minute + 30*time.Second)
+		synctest.Wait()
+
+		mu.Lock()
+		defer mu.Unlock()
+		minutes := make([]int, len(tries))
+		for i, d := range tries {
+			minutes[i] = int(d.Minutes())
+		}
+		// The nudge at 50 starts the longest pause anew; at 65 the console
+		// answers.
+		want := []int{0, 1, 3, 7, 15, 30, 45, 50, 65}
+		if !slices.Equal(minutes, want) {
+			t.Errorf("tried at minutes %v, want %v", minutes, want)
+		}
+	})
+}
+
+// gainedCaps is a capability set a test can change while loops read it.
+type gainedCaps struct {
+	mu   sync.Mutex
+	live map[unifi.Capability]bool
+}
+
+func (g *gainedCaps) Has(c unifi.Capability) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.live[c]
+}
+
+func (g *gainedCaps) set(live bool, caps ...unifi.Capability) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.live == nil {
+		g.live = map[unifi.Capability]bool{}
+	}
+	for _, c := range caps {
+		g.live[c] = live
+	}
+}
+
+// When the classic layer comes up only after the start, the entities that
+// need it are announced then, not after the next restart, and the web UI
+// shows the capability as available.
+func TestCapabilityGainedLaterAnnouncesItsEntities(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		cfg := clientConfig(t, `
+CLASSIC_ENABLE: true
+CLASSIC_USERNAME: admin
+CLASSIC_PASSWORD: pw
+CONTROLS:
+  ENABLE: true
+  DEVICE_LOCATE: true
+  CLIENT_BLOCK: true
+  WLAN_ENABLE: true
+`)
+		caps := &gainedCaps{}
+		h := newHarnessWith(t, cfg, caps)
+		h.c.store = state.New(time.Now())
+		withClients(t, h)
+		h.src.set(func(s *fakeSource) { s.healthErr = unifi.ErrCapabilityUnavailable })
+		startRun(t, h)
+
+		classicOnly := []string{
+			"homeassistant/switch/unifi_00005e005302/locate/config",
+			"homeassistant/switch/unifi_client_00005e005310/blocked/config",
+			"homeassistant/switch/unifi_site_default/wlan_wlan-1/config",
+		}
+		for _, topic := range classicOnly {
+			if n := h.broker.count(topic); n != 0 {
+				t.Errorf("%s announced without the classic layer", topic)
+			}
+		}
+
+		caps.set(true, unifi.CapHealth, unifi.CapClientDetails, unifi.CapPortPower,
+			unifi.CapClientBlock, unifi.CapDeviceLocate, unifi.CapWLANToggle)
+		time.Sleep(5 * time.Minute)
+		synctest.Wait()
+		for _, topic := range classicOnly {
+			if n := h.broker.count(topic); n != 1 {
+				t.Errorf("%s announced %d times after the classic layer came up, want 1", topic, n)
+			}
+		}
+		if !h.c.store.Snapshot().Capabilities[string(unifi.CapDeviceLocate)] {
+			t.Error("the web UI still shows device_locate as unavailable")
+		}
+	})
+}
+
+// A login refused while the daemon runs takes every classic capability
+// away for hours. The switches already announced stay in Home Assistant:
+// removed, they would drop out of every automation that names them.
+func TestLostCapabilityKeepsItsEntities(t *testing.T) {
+	t.Parallel()
+
+	cfg := clientConfig(t, `
+CLASSIC_ENABLE: true
+CLASSIC_USERNAME: admin
+CLASSIC_PASSWORD: pw
+CONTROLS:
+  ENABLE: true
+  DEVICE_LOCATE: true
+`)
+	caps := &gainedCaps{}
+	caps.set(true, unifi.CapPortPower, unifi.CapDeviceLocate)
+	h := newHarnessWith(t, cfg, caps)
+	topic := "homeassistant/switch/unifi_00005e005302/locate/config"
+	for _, live := range []bool{true, false} {
+		caps.set(live, unifi.CapPortPower, unifi.CapDeviceLocate)
+		if err := h.c.refreshStatic(t.Context()); err != nil {
+			t.Fatalf("refreshStatic: %v", err)
+		}
+		if got, ok := h.broker.latest(topic); !ok || got == "" {
+			t.Errorf("live=%v: the locate switch is not announced (present=%v)", live, ok)
+		}
+	}
+}
+
+// While the classic read is down there is no blocked flag, no signal and
+// no LED state to report: the last known values stay what they are or
+// go, but none is made up.
+func TestNoValuesAreInventedWhileDegraded(t *testing.T) {
+	t.Parallel()
+
+	cfg := clientConfig(t, `  SIGNAL_SENSOR: true
+CLASSIC_ENABLE: true
+CLASSIC_USERNAME: admin
+CLASSIC_PASSWORD: pw
+CONTROLS:
+  ENABLE: true
+  DEVICE_LOCATE: true
+  CLIENT_BLOCK: true
+`)
+	caps := &gainedCaps{}
+	caps.set(true, unifi.CapClientDetails, unifi.CapPortPower, unifi.CapClientBlock, unifi.CapDeviceLocate)
+	h := newHarnessWith(t, cfg, caps)
+	h.src.details[1].Locating = true
+	cl := model.Client{
+		MAC: model.MustParseMAC("00:00:5e:00:53:10"), Name: "Phone",
+		Type: model.ClientWireless, Blocked: true, SignalDBm: -52,
+	}
+	h.src.clients = []model.Client{cl}
+	poll := func() {
+		t.Helper()
+		if err := h.c.refreshStatic(t.Context()); err != nil {
+			t.Fatalf("refreshStatic: %v", err)
+		}
+		if err := h.c.refreshClients(t.Context()); err != nil {
+			t.Fatalf("refreshClients: %v", err)
+		}
+	}
+	poll()
+
+	// What the facade hands out while both reads fail.
+	caps.set(false, unifi.CapClientDetails, unifi.CapPortPower)
+	h.src.details[1].Locating = false
+	h.src.clients[0].Blocked, h.src.clients[0].SignalDBm = false, 0
+	poll()
+
+	for topic, want := range map[string]string{
+		"unifi/status/default/device/00005e005302/locate":  "true",
+		"unifi/status/default/client/00005e005310/blocked": "true",
+		"unifi/status/default/client/00005e005310/signal":  "",
+	} {
+		if got, ok := h.broker.latest(topic); !ok || got != want {
+			t.Errorf("%s = %q (present=%v), want %q", topic, got, ok, want)
+		}
+	}
+}
+
+// A port that stops delivering power loses its wattage: the retained
+// value would otherwise claim the old draw forever.
+func TestPoEPowerIsClearedWhenThePortStopsDelivering(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t, nil)
+	topic := "unifi/status/default/device/00005e005302/port/1/poe/power_w"
+	port := &model.Port{Idx: 1, State: model.PortUp, PoE: &model.PoEState{Enabled: true, PowerW: 7.4}}
+	publish := func() {
+		t.Helper()
+		if err := h.c.publishPort(t.Context(), swMAC, port); err != nil {
+			t.Fatalf("publishPort: %v", err)
+		}
+	}
+	publish()
+	if got, _ := h.broker.latest(topic); got != "7.4" {
+		t.Fatalf("power = %q, want 7.4", got)
+	}
+
+	port.PoE.PowerW = 0
+	publish()
+	publish()
+	if got, _ := h.broker.latest(topic); got != "" {
+		t.Errorf("power = %q on a port that delivers nothing, want the item cleared", got)
+	}
+	if got := h.broker.count(topic); got != 2 {
+		t.Errorf("%d publishes, want 2: the value, and clearing it once", got)
 	}
 }
 

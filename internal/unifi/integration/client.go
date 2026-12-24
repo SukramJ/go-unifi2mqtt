@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 
 	"golang.org/x/sync/errgroup"
@@ -221,10 +222,16 @@ func (c *Client) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 					slog.String("err", err.Error()))
 				return nil
 			}
-			// Keep the overview's ClassicID (the detail response has no
-			// such field) while taking everything else from the richer
-			// payload.
+			// Everything comes from the richer payload except what the
+			// detail response has no field for: the ClassicID and the
+			// gateway feature.
 			d.ClassicID = devices[i].ClassicID
+			for _, f := range devices[i].Features {
+				if !slices.Contains(d.Features, f) {
+					d.Features = append(d.Features, f)
+				}
+			}
+			d.Type = model.DeviceTypeFrom(d.Features, d.Model)
 			devices[i] = d
 			return nil
 		})

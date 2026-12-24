@@ -18,6 +18,7 @@ package classic
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,18 +51,27 @@ var layouts = []layout{
 }
 
 // csrfHeader carries the anti-CSRF token UniFi OS requires on every
-// state-changing request.
-const csrfHeader = "X-CSRF-Token"
+// state-changing request. A response may replace the token through
+// csrfUpdatedHeader.
+const (
+	csrfHeader        = "X-CSRF-Token"
+	csrfUpdatedHeader = "X-Updated-CSRF-Token"
+)
+
+// statusMFARequired is what UniFi OS answers a login with when the
+// account has a second factor.
+const statusMFARequired = 499
 
 // Error identifiers the controller returns in `meta.msg`.
 const (
 	errLoginRequired = "api.err.LoginRequired"
 	err2FARequired   = "api.err.Ubic2faTokenRequired"
+	errInvalid       = "api.err.Invalid"
 )
 
 // ErrTwoFactorRequired reports an account with 2FA enabled. There is no
-// way around it non-interactively, so it is reported once with a clear
-// message instead of retried forever.
+// way around it non-interactively, so it is reported as itself and no
+// other login endpoint is tried.
 var ErrTwoFactorRequired = errors.New("classic: the account requires 2FA, which this daemon cannot satisfy")
 
 // ErrLoginRejected reports a login endpoint that exists and refused the
@@ -85,9 +95,16 @@ type Client struct {
 
 	// mu guards the session state below. Login is serialised through it
 	// so a burst of concurrent 401s produces one re-login rather than
-	// one per caller — which on some controller versions trips a
-	// brute-force lockout.
-	mu        sync.Mutex
+	// one per caller, see [Client.relogin].
+	mu sync.Mutex
+	// session counts the logins that succeeded, so a request can tell
+	// whether the session it used has been replaced since.
+	session int
+	// refused is the console's last answer to a login when that was a no.
+	// Until somebody calls [Client.Login] it is the answer to every
+	// request that would need a new session: UniFi OS locks an account
+	// after too many failed logins.
+	refused   error
 	jar       http.CookieJar
 	csrf      string
 	layout    layout
@@ -141,6 +158,9 @@ type loginRequest struct {
 // It probes the two console layouts, because which one applies is a
 // property of the hardware rather than a preference — the same reason
 // the Integration API client probes its path prefix.
+//
+// A refusal wraps [unifi.ErrLoginRefused] and ends the client's own
+// logins: from then on only another call of Login tries again.
 func (c *Client) Login(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -153,13 +173,23 @@ func (c *Client) loginLocked(ctx context.Context) error {
 	// misleading: the standalone endpoint answers 401 on a UniFi OS
 	// console simply because it does not exist there.
 	errs := make([]error, 0, len(layouts))
+	c.loggedIn = false
+	c.refused = nil
+	refuse := func(err error) error {
+		c.refused = fmt.Errorf("%w: %w", unifi.ErrLoginRefused, err)
+		return c.refused
+	}
 
+	// unanswered: an earlier endpoint did not get to look at the
+	// credentials, so it may be the right one.
+	unanswered := false
 	for _, l := range layouts {
 		err := c.attemptLogin(ctx, l)
 		switch {
 		case err == nil:
 			c.layout = l
 			c.loggedIn = true
+			c.session++
 			c.lastLogin = time.Now()
 			c.log.Info("classic.logged_in",
 				slog.String("login_path", l.loginPath),
@@ -168,8 +198,12 @@ func (c *Client) loginLocked(ctx context.Context) error {
 		case errors.Is(err, ErrTwoFactorRequired):
 			// Trying the other layout would produce the same answer and
 			// bury the real cause.
-			return err
-		case errors.Is(err, unifi.ErrUnauthorized), errors.Is(err, unifi.ErrForbidden):
+			return refuse(err)
+		case errors.Is(err, unifi.ErrRateLimited):
+			// Asking the next endpoint would be one more attempt.
+			return refuse(fmt.Errorf("%s: %w", l.loginPath, err))
+		case saysInvalid(err),
+			!unanswered && (errors.Is(err, unifi.ErrUnauthorized) || errors.Is(err, unifi.ErrForbidden)):
 			// Wrong credentials, not the wrong layout: the endpoint
 			// exists and rejected us. UniFi OS answers 403 with
 			// AUTHENTICATION_FAILED_INVALID_CREDENTIALS while a
@@ -177,15 +211,40 @@ func (c *Client) loginLocked(ctx context.Context) error {
 			// treating 403 as "try the other layout" produces a second
 			// failure against an endpoint that was never the problem and
 			// reports *that* error instead.
-			return fmt.Errorf("%w — check CLASSIC_USERNAME/CLASSIC_PASSWORD "+
-				"(a local admin, not a Ubiquiti SSO account): %w", ErrLoginRejected, err)
+			//
+			// The other way round, a bare 401 of the second endpoint
+			// means nothing while the first one is out of order: that is
+			// what UniFi OS says to a path it does not have.
+			return refuse(fmt.Errorf("%w — check CLASSIC_USERNAME/CLASSIC_PASSWORD "+
+				"(a local admin, not a Ubiquiti SSO account): %w", ErrLoginRejected, err))
 		default:
+			unanswered = unanswered || !answered(err)
 			errs = append(errs, fmt.Errorf("%s: %w", l.loginPath, err))
 		}
 	}
 
-	c.loggedIn = false
 	return fmt.Errorf("%w: %w", ErrNoLoginEndpoint, errors.Join(errs...))
+}
+
+// saysInvalid reports whether the controller itself, in its own error
+// format, turned the credentials down. The self-hosted one does it with
+// a 400, or with a 200 carrying the error.
+func saysInvalid(err error) bool {
+	if errors.Is(err, ErrLoginRejected) {
+		return true
+	}
+	apiErr, ok := errors.AsType[*unifi.APIError](err)
+	return ok && apiErr.Status == http.StatusBadRequest && apiErr.Code == errInvalid
+}
+
+// answered reports whether err is an answer of the console that a login
+// endpoint out of order would not give.
+func answered(err error) bool {
+	if apiErr, ok := errors.AsType[*unifi.APIError](err); ok {
+		return apiErr.Status < http.StatusInternalServerError
+	}
+	_, ok := errors.AsType[*unifi.DecodeError](err)
+	return ok
 }
 
 func (c *Client) attemptLogin(ctx context.Context, l layout) error {
@@ -196,13 +255,15 @@ func (c *Client) attemptLogin(ctx context.Context, l layout) error {
 		Path:   l.loginPath,
 		Body:   loginRequest{Username: c.username, Password: c.password, Remember: true},
 		Out:    &out,
+
+		NoRateLimitRetry: true,
 	})
 	if err != nil {
-		// The self-hosted controller names a missing second factor in
-		// meta.msg, which is worth reporting as itself rather than as a
-		// generic rejection.
+		// A missing second factor is worth reporting as itself rather
+		// than as a generic rejection. The self-hosted controller names
+		// it in meta.msg, UniFi OS by the status.
 		var apiErr *unifi.APIError
-		if errors.As(err, &apiErr) && apiErr.Code == err2FARequired {
+		if errors.As(err, &apiErr) && (apiErr.Status == statusMFARequired || apiErr.Code == err2FARequired) {
 			return ErrTwoFactorRequired
 		}
 		return err
@@ -214,6 +275,9 @@ func (c *Client) attemptLogin(ctx context.Context, l layout) error {
 		return fmt.Errorf("%w: %s", ErrLoginRejected, out.Meta.Msg)
 	}
 
+	// The token belongs to the session; one left over from the previous
+	// session is worthless.
+	c.csrf = ""
 	c.storeSession(resp)
 	return nil
 }
@@ -226,17 +290,47 @@ func (c *Client) storeSession(resp *unifi.ResponseMeta) {
 	if resp.URL != nil {
 		c.jar.SetCookies(resp.URL, resp.Cookies)
 	}
-	// UniFi OS returns the token in a header on login and expects it
-	// back on every state-changing call.
-	if token := resp.Header.Get(csrfHeader); token != "" {
+	if token := csrfToken(resp); token != "" {
 		c.csrf = token
 	}
-	// Without the header, the TOKEN cookie stands in.
-	for _, ck := range resp.Cookies {
-		if strings.EqualFold(ck.Name, "TOKEN") && c.csrf == "" {
-			c.csrf = ck.Value
+}
+
+// csrfToken is the CSRF token a response hands out, or empty. UniFi OS
+// sends it as a header; where it does not, the token is inside the
+// session cookie.
+func csrfToken(resp *unifi.ResponseMeta) string {
+	for _, name := range []string{csrfUpdatedHeader, csrfHeader} {
+		if token := resp.Header.Get(name); token != "" {
+			return token
 		}
 	}
+	for _, ck := range resp.Cookies {
+		if strings.EqualFold(ck.Name, "TOKEN") {
+			return csrfClaim(ck.Value)
+		}
+	}
+	return ""
+}
+
+// csrfClaim reads the csrfToken claim of the TOKEN cookie, a JWT. The
+// signature is the console's business: the value only goes back to where
+// it came from. A cookie of any other shape has no claim.
+func csrfClaim(cookie string) string {
+	parts := strings.Split(cookie, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if json.Unmarshal(payload, &claims) != nil {
+		return ""
+	}
+	return claims.CSRFToken
 }
 
 // get performs an authenticated GET against a site path.
@@ -267,33 +361,50 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 
-	err := c.request(ctx, method, path, body, out)
+	session, err := c.request(ctx, method, path, body, out)
 	if !isSessionExpired(err) {
 		return err
 	}
 
 	c.log.Debug("classic.session_expired", slog.String("path", path))
-	c.mu.Lock()
-	c.loggedIn = false
-	relogErr := c.loginLocked(ctx)
-	c.mu.Unlock()
-	if relogErr != nil {
-		return relogErr
+	if err := c.relogin(ctx, session); err != nil {
+		return err
 	}
-	return c.request(ctx, method, path, body, out)
+	_, err = c.request(ctx, method, path, body, out)
+	return err
 }
 
-func (c *Client) ensureSession(ctx context.Context) error {
+// relogin replaces the session a request found expired. Requests that
+// find out together share one login: whoever comes second gets the new
+// session, or the refusal the first one met.
+func (c *Client) relogin(ctx context.Context, expired int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.loggedIn {
+	switch {
+	case c.refused != nil:
+		return c.refused
+	case c.loggedIn && c.session != expired:
 		return nil
 	}
 	return c.loginLocked(ctx)
 }
 
-func (c *Client) request(ctx context.Context, method, path string, body, out any) error {
+func (c *Client) ensureSession(ctx context.Context) error {
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.loggedIn:
+		return nil
+	case c.refused != nil:
+		return c.refused
+	}
+	return c.loginLocked(ctx)
+}
+
+// request issues one request and reports which session it used.
+func (c *Client) request(ctx context.Context, method, path string, body, out any) (session int, err error) {
+	c.mu.Lock()
+	session = c.session
 	header := http.Header{}
 	if c.csrf != "" {
 		header.Set(csrfHeader, c.csrf)
@@ -313,20 +424,22 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		Out:    out,
 	})
 	if err != nil {
-		return err
+		return session, err
 	}
 
 	// A refreshed CSRF token can arrive on any response.
 	c.mu.Lock()
-	c.storeSession(resp)
+	if c.session == session {
+		c.storeSession(resp)
+	}
 	c.mu.Unlock()
 
 	// The status code alone is not enough here: the controller reports
 	// an expired session as HTTP 200 with meta.rc = "error".
 	if carrier, ok := out.(metaCarrier); ok {
-		return carrier.apiError()
+		return session, carrier.apiError()
 	}
-	return nil
+	return session, nil
 }
 
 // cookieHeaderLocked renders the stored cookies. Must be called with

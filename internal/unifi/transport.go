@@ -157,6 +157,10 @@ type Request struct {
 	// Out receives the decoded JSON response when non-nil. A nil Out
 	// discards the body, which is what actuator calls want.
 	Out any
+	// NoRateLimitRetry hands a 429 back instead of waiting and repeating
+	// the request. For a login the repetition is one more attempt on an
+	// account the console is about to lock.
+	NoRateLimitRetry bool
 }
 
 // BaseURL returns the console origin this transport talks to.
@@ -198,7 +202,7 @@ func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseM
 		if err == nil {
 			return resp, nil
 		}
-		if attempt >= t.retries || !retryable(err) {
+		if attempt >= t.retries || !retryable(err) || req.NoRateLimitRetry && errors.Is(err, ErrRateLimited) {
 			return nil, err
 		}
 
@@ -239,9 +243,8 @@ func retryable(err error) bool {
 // our guess; everything else uses exponential backoff with jitter so a
 // fleet of restarted daemons does not resynchronise onto the console.
 func backoffFor(err error, backoff time.Duration) time.Duration {
-	var apiErr *retryAfterError
-	if errors.As(err, &apiErr) && apiErr.after > 0 {
-		return apiErr.after
+	if after := retryAfter(err); after > 0 {
+		return after
 	}
 	jitter := time.Duration(rand.Int64N(int64(backoff / 4))) //nolint:gosec // jitter, not cryptography
 	return backoff + jitter
@@ -255,6 +258,14 @@ type retryAfterError struct {
 }
 
 func (e *retryAfterError) Unwrap() error { return e.APIError }
+
+// retryAfter is the wait the console asked for with err, or zero.
+func retryAfter(err error) time.Duration {
+	if limited, ok := errors.AsType[*retryAfterError](err); ok {
+		return limited.after
+	}
+	return 0
+}
 
 func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, error) {
 	httpReq, err := t.build(ctx, req)

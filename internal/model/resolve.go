@@ -70,19 +70,20 @@ func ResolveUplinks(devices []Device) map[string]MAC {
 }
 
 // DeviceTypeFrom classifies a device from the feature keys the console
-// reports. A gateway is recognised by model prefix because the details
-// response, whose features replace the overview's, names only switching
-// and accessPoint — a gateway reports switching and, on the all-in-one
-// models, accessPoint as well, which would otherwise make it
-// indistinguishable from a plain switch.
+// reports. `gateway` settles it: such a device usually has switching
+// and, on the all-in-one models, accessPoint as well. Not every gateway
+// is reported with that feature, so the product lines known to be
+// gateways count without it.
 func DeviceTypeFrom(features []string, deviceModel string) DeviceType {
 	if isGatewayModel(deviceModel) {
 		return DeviceGateway
 	}
 
-	var switching, ap bool
+	var gateway, switching, ap bool
 	for _, f := range features {
 		switch f {
+		case "gateway":
+			gateway = true
 		case "switching":
 			switching = true
 		case "accessPoint":
@@ -91,6 +92,8 @@ func DeviceTypeFrom(features []string, deviceModel string) DeviceType {
 	}
 
 	switch {
+	case gateway:
+		return DeviceGateway
 	case ap:
 		return DeviceAccessPoint
 	case switching:
