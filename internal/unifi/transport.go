@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package unifi is the shared HTTP layer both UniFi API clients sit on:
 // TLS configuration, timeouts, retry with backoff, rate-limit handling

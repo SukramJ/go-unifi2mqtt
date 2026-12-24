@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package hass builds Home Assistant MQTT auto-discovery payloads.
 //

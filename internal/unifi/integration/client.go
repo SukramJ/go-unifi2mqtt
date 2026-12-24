@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package integration is the client for the official UniFi Network
 // Integration API v1.

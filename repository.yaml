@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+#
 # Home Assistant add-on repository descriptor. Lets users add this GitHub
 # repository under Settings -> Apps -> Install app -> Repositories; the
 # Supervisor then discovers the add-on in the addon/ subdirectory.

@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+
 name: Fehler melden (Deutsch)
 description: Etwas in go-unifi2mqtt funktioniert nicht wie dokumentiert.
 labels: [bug]

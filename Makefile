@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 # go-unifi2mqtt — developer Makefile
 #
 # Tabs are required by GNU make. The whitespace rules below pin sane

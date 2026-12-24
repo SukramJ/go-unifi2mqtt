@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package version exposes build metadata injected at link time via
 // -ldflags. The defaults (Version=dev / Commit=none / BuildDate=

@@ -1,0 +1,12 @@
+# path	work	reason
+*.md	-	a page has no head
+.gitattributes	-	a list of patterns
+AUTHORS	-	the list the heads name
+LICENSE	-	the licence text
+go.mod	-	written by the go command
+go.sum	-	written by the go command
+script/headercheck/*.tsv	-	a list a check reads
+.gitignore	-	a list of patterns
+.dockerignore	-	a list of patterns
+.claude/	-	configuration of a tool
+*.png	-	an image, made for this project

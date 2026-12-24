@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 # Home Assistant add-on Dockerfile (local-build FALLBACK path).
 #
 # PREFERRED PATH: do not build this file at all. Instead let the Supervisor

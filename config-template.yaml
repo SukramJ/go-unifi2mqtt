@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
+#
 # go-unifi2mqtt — annotated reference configuration.
 #
 # Copy to config.yaml and edit. The daemon looks for the file in this order:

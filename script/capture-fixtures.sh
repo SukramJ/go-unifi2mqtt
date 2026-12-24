@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
-# Copyright (C) 2026 SukramJ
+# Copyright (C) 2026 The go-unifi2mqtt Authors.
 #
 # Capture UniFi Network Integration API responses as test fixtures.
 #
