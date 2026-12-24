@@ -6,14 +6,14 @@
   "data": [
     {
       "management": "GATEWAY",
-      "id": "n1111111-1111-4111-8111-111111111111",
+      "id": "e1111111-1111-4111-8111-111111111111",
       "name": "Default",
       "enabled": true,
       "vlanId": 1,
       "default": true,
-      "zoneId": "z1111111-1111-4111-8111-111111111111",
+      "zoneId": "d1111111-1111-4111-8111-111111111111",
       "metadata": {
-        "type": "USER_DEFINED"
+        "origin": "USER_DEFINED"
       }
     },
     {
@@ -24,7 +24,7 @@
       "vlanId": 20,
       "default": false,
       "metadata": {
-        "type": "USER_DEFINED"
+        "origin": "USER_DEFINED"
       }
     },
     {
@@ -35,7 +35,7 @@
       "vlanId": 99,
       "default": false,
       "metadata": {
-        "type": "USER_DEFINED"
+        "origin": "USER_DEFINED"
       }
     }
   ]

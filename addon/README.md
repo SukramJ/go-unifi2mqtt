@@ -30,10 +30,10 @@ no `run.sh` to translate add-on options into `UNIFI_*` environment variables.
 
 ## Building locally (fallback)
 
-Only needed when you want to build the image yourself. The Supervisor no
-longer reads `addon/build.yaml` and, since Supervisor 2026.04.0, no longer
-supplies `BUILD_FROM`, so it cannot build `addon/Dockerfile` itself. Note that
-`addon/Dockerfile` expects the **repository root** as build context (the Go
+Only needed when you want to build the image yourself. The Supervisor cannot
+build `addon/Dockerfile`: it passes `BUILD_FROM` only to an add-on with a
+`build.yaml`, which this one does not have, and it builds with `addon/` as
+context. `addon/Dockerfile` expects the **repository root** as build context (the Go
 sources live there, not in `addon/`). A manual build works:
 
 ```sh

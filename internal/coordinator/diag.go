@@ -52,7 +52,7 @@ type diagState struct {
 }
 
 // clientCounts is what a client poll leaves for the reports: counts by
-// kind, never a client's identity (owner decision 2026-12-19).
+// kind, never a client's identity.
 type clientCounts struct {
 	total, published int
 	byType           map[model.ClientType]int

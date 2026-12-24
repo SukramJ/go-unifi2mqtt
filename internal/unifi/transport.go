@@ -120,7 +120,7 @@ func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		//nolint:gosec // G402: deliberate, operator-controlled opt-out for
-		// self-signed console certificates; defaults to verification on.
+		// self-signed console certificates (VERIFY_TLS).
 		InsecureSkipVerify: !verify,
 	}
 	if !verify || caFile == "" {

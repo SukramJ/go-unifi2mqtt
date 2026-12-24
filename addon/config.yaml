@@ -156,7 +156,7 @@ options:
   # Only if you changed the birth topic in the MQTT integration's options;
   # empty means Home Assistant's default, homeassistant/status.
   hass_birth_topic: ""
-  # Remove discovery configs this add-on owns but no longer publishes.
+  # Remove discovery configs this run published and has since given up.
   hass_cleanup: true
 
   # --- Misc ---

@@ -197,9 +197,9 @@ type networkOverview struct {
 
 // networkDetails is `GET /v1/sites/{siteId}/networks/{networkId}`.
 //
-// `ipv4Configuration` only appears on GATEWAY-managed networks and is
-// what makes client→VLAN mapping possible without the classic API — so
-// this call is the price of that capability.
+// `ipv4Configuration` appears on GATEWAY- and SWITCH-managed networks
+// and is what makes client→VLAN mapping possible without the classic
+// API — so this call is the price of that capability.
 type networkDetails struct {
 	networkOverview
 

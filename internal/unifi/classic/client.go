@@ -198,9 +198,9 @@ func (c *Client) attemptLogin(ctx context.Context, l layout) error {
 		Out:    &out,
 	})
 	if err != nil {
-		// A 2FA challenge arrives as HTTP 499 with a specific message,
-		// which is worth naming rather than reporting as a generic
-		// rejection.
+		// The self-hosted controller names a missing second factor in
+		// meta.msg, which is worth reporting as itself rather than as a
+		// generic rejection.
 		var apiErr *unifi.APIError
 		if errors.As(err, &apiErr) && apiErr.Code == err2FARequired {
 			return ErrTwoFactorRequired
@@ -231,7 +231,7 @@ func (c *Client) storeSession(resp *unifi.ResponseMeta) {
 	if token := resp.Header.Get(csrfHeader); token != "" {
 		c.csrf = token
 	}
-	// Some versions ship it as a TOKEN cookie instead.
+	// Without the header, the TOKEN cookie stands in.
 	for _, ck := range resp.Cookies {
 		if strings.EqualFold(ck.Name, "TOKEN") && c.csrf == "" {
 			c.csrf = ck.Value

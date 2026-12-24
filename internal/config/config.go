@@ -106,8 +106,9 @@ type Config struct {
 
 	// HTTPTimeout is the per-request timeout in seconds.
 	HTTPTimeout int `yaml:"HTTP_TIMEOUT"`
-	// HTTPRetries is the retry count for 5xx and network errors. A 429
-	// always honours Retry-After instead and does not consume a retry.
+	// HTTPRetries is the retry count for 5xx, network errors and 429.
+	// A 429 is one of them; only its wait differs, which is the one
+	// Retry-After names.
 	HTTPRetries int `yaml:"HTTP_RETRIES"`
 
 	// --- Classic controller API (optional fallback) ---
@@ -152,7 +153,7 @@ type Config struct {
 	//
 	// Set it when two daemons share a broker. MQTT requires the broker
 	// to disconnect the session it already holds when a second client
-	// presents that session's identifier (3.1.1 §3.1.3.2 / 5.0 §3.1.4),
+	// presents that session's identifier (3.1.1 §3.1.4 / 5.0 §3.1.4),
 	// so two clients on one id do not coexist: they evict each other in
 	// a loop, each reconnecting into the other's session, both last
 	// wills firing, and nothing in either log saying why.
@@ -184,13 +185,13 @@ type Config struct {
 	HASSBirthGracetime int `yaml:"HASS_BIRTH_GRACETIME"`
 	// HASSCleanup enables the orphan reconcile: on start the daemon
 	// reads the retained discovery configs under HASS_BASE_TOPIC and
-	// clears the ones it owns but no longer announces.
+	// clears the ones it published since it started but no longer
+	// announces. Configs of its own shape that it did not publish are
+	// reported in the log and left alone.
 	//
 	// It exists as a switch because the sweep deletes Home Assistant
-	// entities, and while it only ever touches configs carrying this
-	// project's unique_id prefix *and* this bridge's availability topic,
-	// an operator who wants nothing removed automatically should be able
-	// to say so.
+	// entities, and an operator who wants nothing removed automatically
+	// should be able to say so.
 	HASSCleanup bool `yaml:"HASS_CLEANUP"`
 
 	// --- Polling cadences (seconds) ---
@@ -249,7 +250,7 @@ type ClientsConfig struct {
 	// these addresses and bypasses every other filter. It is an
 	// either/or, not an additive.
 	IncludeMACs []string `yaml:"INCLUDE_MACS"`
-	// ExcludeMACs is applied last and always wins.
+	// ExcludeMACs is checked first and always wins.
 	ExcludeMACs []string `yaml:"EXCLUDE_MACS"`
 
 	ExcludeGuests bool `yaml:"EXCLUDE_GUESTS"`
@@ -304,19 +305,16 @@ func (c *Config) MQTTBrokerURL() string {
 // MQTT_CLIENT_ID when set; otherwise ClientIDPrefix + MQTTTopic, which
 // is what every installation presented before the key existed.
 //
-// The derived default is *not* a separation mechanism, and the doc
-// comment this replaces claimed it was ("derived from the topic root so
-// two instances bridging different sites do not collide"). It is
-// derived from MQTT_TOPIC; the site does not enter it. Two daemons
-// bridging two sites of one console with the shipped configuration
-// present the same id and evict each other in a loop.
+// The derived default is *not* a separation mechanism. It comes from
+// MQTT_TOPIC; the site does not enter it. Two daemons bridging two sites
+// of one console with the shipped configuration present the same id and
+// evict each other in a loop.
 //
-// Changing MQTT_TOPIC does separate the sessions, and remains the
-// documented way to run two bridges — but it moves the availability
-// topic and nothing else: all config topics, all unique_ids and all
-// device identifiers are byte-identical between two instances, which is
-// a separate problem MQTT_CLIENT_ID does not solve. See F6 in
-// notes/adr0070-phase9-measurement.md.
+// Changing MQTT_TOPIC does separate the sessions, and is the documented
+// way to run two bridges — but it moves the availability topic and
+// nothing else: all config topics, all unique_ids and all device
+// identifiers are byte-identical between two instances, which
+// MQTT_CLIENT_ID does not change either (CONCEPT.md §6.6).
 func (c *Config) ClientID() string {
 	if id := strings.TrimSpace(c.MQTTClientID); id != "" {
 		return id

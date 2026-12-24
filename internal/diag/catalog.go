@@ -5,8 +5,8 @@
 // (go-bridgeui diagreport): its codes and their guided steps, the
 // classifier that reads a report's error into a code, the typed error data
 // of a step, the attempts that become connection reports, the environment
-// every report carries, and where the reports are kept.
-// notes/diagreport-facts.md names the signal behind every code.
+// every report carries, and where the reports are kept. CONCEPT.md §12
+// names the signal behind every code.
 package diag
 
 import "github.com/SukramJ/go-bridgeui/diagreport"
@@ -24,7 +24,7 @@ const (
 	// lacks the permission.
 	CodeCapabilityForbidden diagreport.Code = "capability-forbidden"
 	// CodeIntegrationAPIMissing: neither path prefix has the Integration
-	// API (UniFi Network older than 10.5, or not a UniFi console).
+	// API (a UniFi Network without it, or not a UniFi console).
 	CodeIntegrationAPIMissing diagreport.Code = "integration-api-missing"
 	// CodeSiteNotFound: SITE names no site of this console.
 	CodeSiteNotFound diagreport.Code = "site-not-found"

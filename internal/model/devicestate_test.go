@@ -15,22 +15,11 @@ import (
 // const block it claims to enumerate, by reading the declaration rather
 // than a second transcription of it.
 //
-// The transcription this replaces is the reason it exists.
-// discovery_test.go's TestEveryBinarySensorCanReportBothStates carried
-// the comment "The complete vocabulary … Transcribed from the
-// publishing side: model.DeviceState" over *ten* values while this
-// block declared eleven: DeviceGettingReady was missing, and
-// integration.toDeviceState puts it on the wire. The test existed to
-// prove that the `reachable` value_template maps the whole domain onto
-// exactly two payloads, and it was proving that over an incomplete
-// domain — safe only because the template's else branch happens to
-// absorb the eleventh. A totality proof that does not know the totality
-// is the worst kind of green.
-//
-// So the vocabulary is now *derived*: consumers call
-// [AllDeviceStates], and this test fails if a twelfth constant is
-// declared without being added to it. There is no hand-maintained
-// second copy left to forget.
+// TestEveryBinarySensorCanReportBothStates in internal/hass proves that
+// the `reachable` value_template maps the whole domain onto exactly two
+// payloads, and a totality proof over an incomplete list of states
+// proves nothing. So consumers call [AllDeviceStates], and this test
+// fails if a constant is declared without being added to it.
 func TestAllDeviceStatesCoversTheConstBlock(t *testing.T) {
 	t.Parallel()
 
@@ -66,9 +55,7 @@ func TestAllDeviceStatesCoversTheConstBlock(t *testing.T) {
 	// The accessor is the only link consumers see, so it has to hand
 	// over the whole list. Without this, a body that returned a slice
 	// of it would leave every downstream totality proof running over a
-	// silently shortened domain and still passing — verified: that
-	// mutation survived 0 of 6 runs of the discovery test until this
-	// assertion existed.
+	// silently shortened domain and still passing.
 	if got := AllDeviceStates(); !slices.Equal(got, allDeviceStates) {
 		t.Errorf("AllDeviceStates() = %v, want the whole declared list %v",
 			got, allDeviceStates)

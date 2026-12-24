@@ -27,8 +27,8 @@ import (
 //
 // This sweep reads what is actually retained under the discovery prefix
 // and clears the orphans among them. Doing that safely is a question of
-// when — see [Coordinator.readyClasses] — and, since this PR, of what
-// counts as ours at all.
+// when — see [Coordinator.readyClasses] — and of what counts as ours at
+// all.
 //
 // # What the sweep may and may not clear
 //
@@ -38,28 +38,18 @@ import (
 // this bridge the shape is not distinguishing: two instances bridging
 // two different UniFi consoles to one broker with the shipped
 // configuration produce byte-identical config topics, unique_ids,
-// availability topics and state topics for the whole site plane. The
-// sweep used to clear on that recognition, and it deleted the other
-// console's entities out of Home Assistant. See the head of
+// availability topics and state topics for the whole site plane. A
+// sweep that cleared on recognition would delete the other console's
+// entities out of Home Assistant. See the head of
 // internal/hass/cleanup.go.
 //
-// **The cost is stated, not hidden.** A config genuinely left behind by
-// an *earlier run of this daemon* — an entity that version named
-// differently, a device unplugged while the daemon was stopped — was
-// also not published by this process, so it is no longer cleared
-// either. It is logged, once, as coordinator.reconcile_unclaimed, with
-// the topics named, and an operator who knows there is no second
-// console can clear them with a single empty retained publish each. A
-// stale entity an operator can see and delete is a far better outcome
-// than a neighbour's fleet deleted silently, which is what the
-// alternative actually did.
-//
-// This is the same conclusion go-homeconnect2mqtt reached in its PR #44
-// by a different route: look, do not touch, and retract only over a
-// list the caller narrowed itself. There the narrowing could still be a
-// payload predicate, because its instances differ by MQTT root inside
-// the state topic. Here they do not, so the narrowing has to be the
-// claim list and nothing else.
+// **What that costs.** A config left behind by an *earlier run of this
+// daemon* — an entity that version named differently, a device unplugged
+// while the daemon was stopped — was not published by this process
+// either, so it is not cleared. It is logged, once, as
+// coordinator.reconcile_unclaimed, with the topics named, and an
+// operator who knows there is no second console can clear them with a
+// single empty retained publish each.
 
 // reconcileReadyPoll is how often readiness is re-checked while the
 // first poll cycles complete.
@@ -79,7 +69,8 @@ const (
 	// after subscribing. The broker sends them in a burst, but "the burst
 	// has ended" is not something MQTT signals, so this is a
 	// wait-and-see. Too short under-collects, which is the safe
-	// direction: an orphan missed on this start is swept on the next.
+	// direction: nothing is cleared that was not seen, and an orphan
+	// missed here stays until an operator clears it.
 	defaultReconcileWindow = 5 * time.Second
 )
 
@@ -287,8 +278,8 @@ func classNames(ready map[hass.Class]bool) []string {
 // the shipped configuration emit byte-identical config topics,
 // unique_ids, availability topics and state topics for the whole site
 // plane, and a retained config that looks exactly like ours may be a
-// sibling console's live entity. The runtime cannot express that: it
-// publishes no discovery config at all at this step, so its claim set
+// sibling console's live entity. The runtime cannot express that: the
+// discovery configs do not go out through it, so its claim set
 // is empty and an armed pass would judge this daemon's entire retained
 // fleet — and the neighbour's — an orphan, once per boot. [SweepResult.Unclaimed]
 // is therefore deliberately unread; the judgement stays in
@@ -303,16 +294,14 @@ func classNames(ready map[hass.Class]bool) []string {
 // for all three discovery topic forms instead of a wildcard shape that
 // matches only one.
 //
-// # The one wire-visible change
+// # What it receives
 //
-// The window is `<prefix>/+/+/config` and `<prefix>/+/+/+/config`
-// (go-hamqtt v0.42.0; `<prefix>/#` before it) where this daemon
-// subscribed `<prefix>/+/+/+/config`. For the few seconds it is open
-// this daemon *receives* every retained config under the discovery
-// prefix — only retained deliveries are collected; it acts
-// on none that [hass.OwnsConfigTopic] and [hass.Discovery.IsOwnConfig]
-// do not both claim, and the pass retracts nothing at all. The widening
-// is in what it reads, never in what it writes.
+// The window is `<prefix>/+/+/config` and `<prefix>/+/+/+/config`, wider
+// than the one form this daemon publishes in. For the few seconds it is
+// open this daemon *receives* every retained config under the discovery
+// prefix — only retained deliveries are collected; it acts on none that
+// [hass.OwnsConfigTopic] and [hass.Discovery.IsOwnConfig] do not both
+// claim, and the pass retracts nothing at all.
 func (c *Coordinator) collectRetainedConfigs(ctx context.Context) (map[string][]byte, error) {
 	rt := c.ha()
 	if rt == nil {
@@ -328,8 +317,7 @@ func (c *Coordinator) collectRetainedConfigs(ctx context.Context) (map[string][]
 		// Look, never touch. The retraction below is this daemon's own,
 		// over a list this daemon narrowed.
 		//
-		// [hapub.SweepRequest.SelfClaimed] — go-hamqtt v0.34.0, modelled
-		// on this bridge's claim list — is deliberately NOT set. It
+		// [hapub.SweepRequest.SelfClaimed] is deliberately NOT set. It
 		// would narrow the sweep to topics this process published,
 		// which is the same narrowing the retraction already applies
 		// one layer down; what it would additionally remove is the

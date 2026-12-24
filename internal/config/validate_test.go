@@ -74,9 +74,9 @@ func TestValidateReportsAllProblemsTogether(t *testing.T) {
 	}
 }
 
-// The capability couplings from CONCEPT.md §7.2 — the reason
-// validation exists at all. Each of these would otherwise fail
-// silently and invert what the operator asked for.
+// The capability couplings from CONCEPT.md §7.2. Each of these would
+// otherwise fail silently: a setting that is accepted and does nothing,
+// or a filter that no client can pass.
 func TestValidateClassicCapabilityCoupling(t *testing.T) {
 	t.Parallel()
 

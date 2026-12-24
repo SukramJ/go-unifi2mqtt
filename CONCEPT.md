@@ -1,10 +1,8 @@
 # Concept: go-unifi2mqtt
 
-Implementation concept for bridging a local UniFi Network installation to
-MQTT. This document is the project's design reference — code follows it, not
-the other way around.
-
-**Last updated:** 2026-08-14 · **Status:** 1.0.0 released (phases 0–8); phase 9 optional
+How a local UniFi Network installation is bridged to MQTT, and why it is
+done this way. This document is the project's design reference: the code
+cites its sections for the reasons.
 
 ---
 
@@ -39,10 +37,11 @@ Assistant auto-discovery and a write-back channel for commands.
 
 ### Robustness as a non-goal boundary
 
-The daemon must **never** die because of a UniFi-side problem. An
-unreachable console, an expired session cookie, a changed response schema or
-a rate limit are expected conditions that lead to degraded operation — not to
-process exit.
+A UniFi-side problem is not a reason to stop. An unreachable console, an
+expired session cookie, a changed response schema or a rate limit are
+expected conditions that lead to degraded operation. The one exception is a
+console that refuses the credentials: a `401` or `403` in a poll loop ends
+the daemon (§8.4).
 
 ---
 
@@ -52,23 +51,22 @@ process exit.
 
 | Flavour                     | Path                                              | Auth              | Status                          |
 | --------------------------- | ------------------------------------------------- | ----------------- | ------------------------------- |
-| **Network Integration API** | `https://<console>/proxy/network/integration/v1/` | `X-API-KEY`       | Official, Network 10.5+ (§13.1) |
-| **Classic controller API**  | `https://<console>/proxy/network/api/s/<site>/`   | Cookie + CSRF     | Unofficial, but stable for years |
+| **Network Integration API** | `https://<console>/proxy/network/integration/v1/` | `X-API-KEY`       | Official; supported from Network 10.5 (§13.1) |
+| **Classic controller API**  | `https://<console>/proxy/network/api/s/<site>/`   | Cookie + CSRF     | Undocumented                     |
 | Site Manager API (cloud)    | `https://api.ui.com/v1/`                          | `X-API-KEY`       | Official — **out of scope**     |
 | Connector Proxy (cloud)     | `https://api.ui.com/v1/connector/...`             | `X-API-KEY`       | Official — **out of scope**     |
 
 On a **standalone software controller** (no UniFi OS) the `/proxy/network`
 prefix is absent: the classic API sits directly under `/api/s/<site>/` on
 port 8443, and login goes to `/api/login` instead of `/api/auth/login`. The
-HTTP layer (§3.2) detects the flavour at startup with a probe request and
-sets the path prefix accordingly.
+two clients (§3.2) detect the flavour at startup and set the path prefix
+accordingly.
 
 ### 2.2 Chosen strategy: Integration API first, classic optional
 
 **Primary path — Integration API.** Everything officially retrievable comes
 from there. Benefits: a static API key instead of session handling, a
-documented schema, versioning, no CSRF mechanics, no breakage on controller
-updates.
+documented schema, versioning, no CSRF mechanics.
 
 **Fallback layer — classic API.** Enabled with `CLASSIC_ENABLE`, off by
 default. It supplies exactly what the official API lacks.
@@ -102,13 +100,12 @@ returns no more than that.
 ³ `Port PoE overview` carries only `standard`, `type`, `enabled`, `state` —
 no power field.
 ⁴ `PUT /wifi/broadcasts/{id}` exists but expects the complete configuration
-object. Safely toggling just `enabled` would be a read-modify-write over a
-large schema — too risky for phase 6, so classic for now.
+object. Toggling just `enabled` would be a read-modify-write over a large
+schema, so the classic layer does it (§13.2).
 ⁵ The list carries `vlanId` but **not** the subnets; those need
 `GET /networks/{id}`. See the paragraph below.
 
-**Consequence for client filtering** (§6.2), corrected against the first
-draft:
+**Consequence for client filtering** (§6.3):
 
 | Filter dimension       | Without the classic layer                                                                                      |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- |
@@ -145,58 +142,53 @@ VLAN or network filter is set, and reported once per cycle at debug
 level. Operators who need those clients anyway have to name them in
 `INCLUDE_MACS`, which bypasses the network filters entirely.
 
-A filter on an unavailable dimension is **validated hard at startup**
-("SSID filter set but CLASSIC_ENABLE=false") instead of silently letting
-every client through.
+A filter on an unavailable dimension is **validated hard at startup**: an
+SSID filter without `CLASSIC_ENABLE` could match no client, and every one
+would silently be dropped.
 
 ### 2.3 Why not classic-only
 
-The classic API can do everything, but it is undocumented. Ubiquiti has
-reshaped it repeatedly (UniFi OS prefix, mandatory CSRF, `/v2/api`
-endpoints). A project standing solely on it potentially breaks with every
-controller update. The chosen split keeps core operation (devices, clients,
+The classic API can do everything in the table, but it is undocumented, and
+its shape has changed before (UniFi OS prefix, mandatory CSRF, `/v2/api`
+endpoints). A project standing solely on it can break with a controller
+update. The chosen split keeps core operation (devices, clients,
 presence) on the official surface and isolates the breakage risk in an
 optional module that can be switched off.
 
-### 2.4 Realtime events: deliberately deferred
+### 2.4 Realtime events: not used
 
 The classic API offers a WebSocket event stream delivering client join/leave
-and device state changes without polling — attractive for presence latency.
-It is nonetheless **not part of phases 1–4**:
+and device state changes without polling. The daemon does not use it:
 
-- The event schema is even less documented than the REST endpoints.
+- The event schema is undocumented, like the REST endpoints beside it.
 - It does not replace polling, it complements it (reconnect gaps have to be
   closed by a full reconciliation anyway).
-- It duplicates the state logic while polling is not yet in place.
+- It duplicates the state logic.
 
-It is scheduled as **phase 9**: purely as an accelerator that triggers an
-immediate poll of the affected object ("event as trigger, REST as truth").
-That keeps the data model uniform, and a failing stream degrades cleanly to
-the normal polling cadence.
+If it is ever added, then as an accelerator that triggers an immediate poll
+of the affected object ("event as trigger, REST as truth"). That keeps the
+data model uniform, and a failing stream degrades to the normal polling
+cadence.
 
 ### 2.5 Verification status
 
-The original verification caveat is **resolved**. The basis is the official
-OpenAPI specification that every console serves itself:
+Field names and enum values come from the OpenAPI specification that every
+console serves itself:
 
 ```
 GET https://<console>/proxy/network/integration/openapi/document.json
 ```
 
-Cross-checked against the archived specs of Network application **10.5.67**
-(the reference installation for this project) and **10.6.90** (collection
-[beezly/unifi-apis](https://github.com/beezly/unifi-apis)). Both agree on the
-complete endpoint list and are byte-identical for every schema §4 depends on,
-which is what fixes the supported floor at 10.5 (§13.1). Every field name in
-§4 comes from there, not from secondary sources.
+They were read in the archived specifications of Network application
+**10.5.67** (the reference installation for this project) and **10.6.90**
+(collection [beezly/unifi-apis](https://github.com/beezly/unifi-apis)). The
+two are identical for every schema §4 depends on, which is what the
+supported floor of 10.5 rests on (§13.1).
 
-Three assumptions of the first draft were wrong and are corrected:
-
-| First draft                                    | Actually                                                     |
-| ---------------------------------------------- | ------------------------------------------------------------ |
-| Network/VLAN and WLAN catalogue is classic-only | Officially available (`/networks`, `/wifi/broadcasts`)       |
-| VLAN filtering requires the classic layer       | Works officially via IP-subnet mapping                       |
-| `uplink` carries the uplink device's MAC        | Carries `uplinkDeviceId` (UUID) — needs resolution (§3.4)    |
+Two points are easy to get wrong: `uplink` carries `deviceId`, a UUID, and
+not the uplink device's MAC (§3.4), and the network and WLAN catalogues are
+official (`/networks`, `/wifi/broadcasts`), so VLAN filtering needs no
+classic layer.
 
 `script/capture-fixtures.sh` (§11.2) also pulls the spec from the operator's
 **own** console, so version differences surface during setup.
@@ -223,8 +215,8 @@ Three assumptions of the first draft were wrong and are corrected:
                               └───┬──────────┬──────┘
                                   │          │
                   ┌───────────────▼───┐  ┌───▼──────────────────┐
-                  │ internal/unifi    │  │  github.com/         │
-                  │  .Facade          │  │  SukramJ/go-mqtt     │
+                  │ internal/unifi    │  │  sukramj.dev/        │
+                  │  .Facade          │  │  go-mqtt, go-hamqtt  │
                   └───┬───────────┬───┘  │  TCPClient+Lifecycle │
                       │           │      │  +Breaker            │
        ┌──────────────▼──┐   ┌────▼──────────────┐ └────┬───────┘
@@ -248,42 +240,42 @@ Three assumptions of the first draft were wrong and are corrected:
 | Package                      | Responsibility                                                                                                                                                |
 | ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `internal/config`            | Load YAML, overlay `UNIFI_*` env, apply defaults, validate. Result is one typed `Config`.                                                                       |
-| `internal/unifi`             | Shared HTTP layer: TLS config, timeouts, retry with backoff, `429`/`Retry-After`, console flavour detection (UniFi OS vs standalone), redaction on logging. Plus the `Facade` combining both clients. |
-| `internal/unifi/integration` | Integration API v1 client. Knows pagination (`offset`/`limit`/`totalCount`) and the filter syntax.                                                              |
+| `internal/unifi`             | Shared HTTP layer: TLS config, timeouts, retry with backoff, `429`/`Retry-After`, redaction on logging. Plus the `Facade` combining both clients. |
+| `internal/unifi/integration` | Integration API v1 client: path-prefix detection (UniFi OS vs standalone), pagination (`offset`/`limit`/`totalCount`).                                         |
 | `internal/unifi/classic`     | Classic API client. Login, session cookie, CSRF token, automatic re-login on `api.err.LoginRequired`.                                                           |
 | `internal/model`             | API-neutral domain types. **No package outside `internal/unifi/*` ever sees a raw API DTO.**                                                                    |
 | `internal/coordinator`       | Poll loops per cadence, command queue for write-back, discovery reconcile, orphan detection.                                                                    |
 | `internal/hass`              | Build discovery payloads. No I/O — returns `Entry` values the coordinator publishes.                                                                            |
 | `internal/state`             | Thread-safe live cache; only allocated when the web UI is enabled.                                                                                              |
-| `internal/web`               | Optional diagnostic SPA, embedded via `go:embed`, doubling as the HA Ingress panel.                                                                             |
+| `internal/diag`              | This bridge's part of the diagnostic reports (§12).                                                                                                             |
+| `internal/web`               | Optional diagnostic web UI, doubling as the HA Ingress panel: the adapter to go-bridgeui's dashboard, with this bridge's labels.                                  |
 | `internal/version`           | Build metadata via `-ldflags`.                                                                                                                                 |
 
 ### 3.3 The facade as the only contact point
 
 ```go
 // internal/unifi
-type Facade struct {
-    integration *integration.Client
-    classic     *classic.Client // nil when CLASSIC_ENABLE=false
-}
+type Facade struct { /* the Integration client, the classic client or nil */ }
 
-func (f *Facade) Sites(ctx context.Context) ([]model.Site, error)
-func (f *Facade) Devices(ctx context.Context, site string) ([]model.Device, error)
-func (f *Facade) DeviceStats(ctx context.Context, site, deviceID string) (model.DeviceStats, error)
-func (f *Facade) Clients(ctx context.Context, site string) ([]model.Client, error)
-func (f *Facade) Networks(ctx context.Context, site string) ([]model.Network, error)
-func (f *Facade) WLANs(ctx context.Context, site string) ([]model.WLAN, error)
+func (f *Facade) Info(ctx context.Context) (model.ControllerInfo, error)
+func (f *Facade) Devices(ctx context.Context, siteID string) ([]model.Device, error)
+func (f *Facade) DevicesWithDetails(ctx context.Context, siteID string) ([]model.Device, error)
+func (f *Facade) DeviceStats(ctx context.Context, siteID, deviceID string) (model.DeviceStats, error)
+func (f *Facade) Clients(ctx context.Context, siteID string) ([]model.Client, error)
+func (f *Facade) Networks(ctx context.Context, siteID string) ([]model.Network, error)
+func (f *Facade) WLANs(ctx context.Context, siteID string) ([]model.WLAN, error)
 
 // Classic layer only; without it: ErrCapabilityUnavailable
-func (f *Facade) Health(ctx context.Context, site string) (model.Health, error)
+func (f *Facade) Health(ctx context.Context, siteID string) (model.Health, error)
 
 // Actuators
-func (f *Facade) RestartDevice(ctx context.Context, site, deviceID string) error
-func (f *Facade) PowerCyclePort(ctx context.Context, site, deviceID string, portIdx int) error
-func (f *Facade) SetLocate(ctx context.Context, site, mac string, on bool) error
-func (f *Facade) SetClientBlocked(ctx context.Context, site, mac string, blocked bool) error
-func (f *Facade) SetWLANEnabled(ctx context.Context, site, wlanID string, on bool) error
-func (f *Facade) AuthorizeGuest(ctx context.Context, site, mac string, d time.Duration) error
+func (f *Facade) RestartDevice(ctx context.Context, siteID, deviceID string) error
+func (f *Facade) PowerCyclePort(ctx context.Context, siteID, deviceID string, portIdx int) error
+func (f *Facade) AuthorizeGuest(ctx context.Context, siteID, clientID string, minutes int) error
+// … of the classic layer
+func (f *Facade) SetLocate(ctx context.Context, siteID string, mac model.MAC, on bool) error
+func (f *Facade) SetClientBlocked(ctx context.Context, siteID string, mac model.MAC, blocked bool) error
+func (f *Facade) SetWLANEnabled(ctx context.Context, siteID, wlanID string, enabled bool) error
 
 // Capability query — the coordinator uses it to decide which entities to
 // offer in the first place.
@@ -326,7 +318,7 @@ This map is what makes HA's `via_device` topology (§6.1) possible.
 
 All types live in `internal/model`. Timestamps are `time.Time` (UTC),
 durations `time.Duration`, percentages `float64` in the range 0–100. Every
-field name in a comment refers to the verified OpenAPI schema (§2.5).
+field name in a comment refers to the OpenAPI schema (§2.5).
 
 ```go
 type Site struct {
@@ -351,11 +343,12 @@ type Device struct {
     UplinkID     string     // uplink.deviceId — a UUID, NOT the MAC (§3.4)
     UplinkMAC    MAC        // resolved by the coordinator; empty on the gateway
     Features     []string   // "switching", "accessPoint" — drives which entities make sense
+    Locating     bool       // the locate LED, classic layer only
     Ports        []Port
     Radios       []Radio
 }
 
-// The nine states from the spec plus UNKNOWN as a catch-all for values
+// The ten states from the spec plus UNKNOWN as a catch-all for values
 // Ubiquiti adds later.
 type DeviceState string // ONLINE OFFLINE PENDING_ADOPTION UPDATING
                         // GETTING_READY ADOPTING DELETING
@@ -396,12 +389,12 @@ type Radio struct {
     Channel      int
     ChannelWidth int     // channelWidthMHz
     Standard     string  // 802.11a/b/g/n/ac/ax/be
-    TxRetriesPct float64 // from statistics/latest, not from the device
+    TxRetriesPct float64 // not filled: see DeviceStats.RadioTxRetry
 }
 
 // Client covers the four API variants (discriminator `type`). The
-// Integration API is deliberately sparse here: everything from SSID
-// downwards is only populated with the classic layer active (§2.2).
+// Integration API is sparse here; the last block is only populated with
+// the classic layer active (§2.2).
 type Client struct {
     MAC         MAC        // empty for VPN/Teleport — they have no MAC
     ID          string
@@ -452,8 +445,8 @@ type Health struct {
     WLAN       SubsystemHealth
     VPN        SubsystemHealth
     WANIP      netip.Addr
-    LatencyMs  int
-    UptimeSec  int64
+    LatencyMs  *int   // nil when the console reports none
+    UptimeSec  *int64 // ditto
     RxBps      uint64
     TxBps      uint64
     NumUser    int
@@ -562,6 +555,7 @@ Status under `unifi/status/<site>/device/<mac>/`, commands under
 | `port/<idx>/poe`                | out       | ✅     | `true` \| `false`                     | `ON`/`OFF` |
 | `port/<idx>/poe/power_w`        | out       | ✅     | `7.4` (classic layer only)            | |
 | `radio/<band>/channel`          | out       | ✅     | `36`                                  | |
+| `radio/<band>/tx_retries`       | out       | ✅     | percent                               | |
 | **`cmd/restart`**               | **in**    | —      | any non-empty payload → restart       | same |
 | **`cmd/locate`**                | **in**    | —      | boolean (§5.6)                        | `cmd/locate/set` |
 | **`port/<idx>/cmd/power_cycle`**| **in**    | —      | any non-empty payload                 | same |
@@ -684,11 +678,13 @@ page far more readable.
 | Device       | `button`         | restart                                                      |
 | Device       | `switch`         | locate LED                                                   |
 | Port         | `binary_sensor`  | link up/down                                                 |
-| Port (PoE)   | `sensor`         | PoE power (W) — classic layer only                           |
+| Port (PoE)   | `binary_sensor`  | PoE delivering power                                         |
 | Port (PoE)   | `button`         | power-cycle                                                  |
 | Client       | `device_tracker` | presence                                                     |
-| Client       | `sensor`         | signal strength — classic layer only                         |
+| Radio        | `sensor`         | channel, TX retries                                          |
+| Client       | `sensor`         | IP; signal strength — classic layer only                     |
 | Client       | `switch`         | blocked — classic layer only                                 |
+| Client       | `button`         | authorize guest                                              |
 | Site         | `sensor`         | WAN IP, latency, throughput, client counts                   |
 | Site         | `binary_sensor`  | WAN connectivity                                             |
 | WLAN         | `switch`         | enabled                                                      |
@@ -700,8 +696,7 @@ rates, not counters that stay monotonic across a reboot.
 
 ### 6.2 Naming and localisation
 
-This follows the same rule as the sibling projects, and it exists to protect
-entity history:
+The rule exists to protect entity history:
 
 | Artefact                             | Source                                             | Localised? |
 | ------------------------------------ | -------------------------------------------------- | ---------- |
@@ -714,9 +709,9 @@ entity history:
 **`default_entity_id` is the only seed published.** Home Assistant's
 MQTT discovery schemas are `extra=REMOVE_EXTRA`: a key a platform does
 not declare is dropped on arrival, with nothing on the wire and nothing
-in any log to say so. Measured against the schemas of Home Assistant
-2026.9, `object_id` is accepted by 0 of the 32 MQTT platforms and
-`default_entity_id` by 28, so publishing `object_id` accomplishes
+in any log to say so. In the schemas of Home Assistant
+2026.12, `object_id` is accepted by 0 of the 32 MQTT platforms and
+`default_entity_id` by 30, so publishing `object_id` accomplishes
 nothing and only misleads whoever reads a retained config. Omitting
 `default_entity_id` is exactly how German entity_ids appear.
 
@@ -731,16 +726,17 @@ history. A German user gets `sensor.usw_pro_24_cpu_utilization` displaying as
 "CPU-Auslastung".
 
 Every entity therefore carries a **stable key** (e.g. `cpu_utilization`,
-`update_available`, `port_3_poe`) that is simultaneously the topic suffix,
-part of the `unique_id`, and the lookup key into the translation table.
+`update_available`, `port_3_poe`) that is part of the `unique_id` and, with
+few exceptions, also the topic suffix and the lookup key into the
+translation table.
 Translations live in a single table per language inside `internal/hass`; a
 missing German string falls back to English rather than to an empty label.
 
 ### 6.3 Client filtering
 
-The critical point: without filters an average home network produces 80–200
-entities, a corporate network thousands. Filtering is therefore **mandatory
-machinery**, not a convenience.
+The critical point: every published client is a device with several
+entities, and the reference installation has 121 clients. Filtering is
+therefore **mandatory machinery**, not a convenience.
 
 **Evaluation order** (first matching rule decides):
 
@@ -825,47 +821,39 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   did not stick be retried. A config this process never published is **not ours
   to delete, whatever it looks like.**
 
-  This is not belt-and-braces caution; it is the correction of a measured
-  defect. The rule this section used to state — that ownership needs the
-  `unifi_` id namespace *and* this bridge's availability topic to agree — was
-  removed in PR #24 because it does not separate two instances of this daemon.
-  A state topic here is `<name>/status/<site>/…`; the name is `MQTT_TOPIC`, which is
-  exactly what the availability check already reads, and the site segment is
-  `default` on every UniFi console out of the box. Two consoles bridged to one
-  broker with the shipped configuration publish byte-identical config topics,
-  `unique_id`s, availability topics and state topics for the whole site plane.
-  `TestOwnershipCannotSeparateTwoConsolesOnOneRoot` drove it: one console's
-  daemon deleted the other console's SSID switch out of Home Assistant. **An
-  operator who read the old rule as a protection was reading a description of
-  the mechanism that deleted their entities.**
+  The payload cannot answer it, because it does not separate two instances of
+  this daemon. A state topic here is `<name>/status/<site>/…`; the name is
+  `MQTT_TOPIC`, which is exactly what the availability topic carries too, and
+  the site segment is `default` on every UniFi console out of the box. Two
+  consoles bridged to one broker with the shipped configuration publish
+  byte-identical config topics, `unique_id`s, availability topics and state
+  topics for the whole site plane. A sweep that judged by those strings would
+  delete the other console's SSID switch out of Home Assistant;
+  `TestOwnershipCannotSeparateTwoConsolesOnOneRoot` holds that case.
 
-  The payload shape test survives, but only as a *narrowing* half, never as a
-  verdict: `Discovery.IsOwnConfig` keeps another integration's configs out of
+  The payload shape is only the *narrowing* half, never a verdict: `Discovery.IsOwnConfig` keeps another integration's configs out of
   the sweep's judgement entirely, and confirms that what is retained under a
   claimed topic is still a config of ours rather than something another writer
   put on top of it. It compares the availability topic for **exact equality**,
   not by prefix, so an instance rooted at `unifi/kitchen` is not claimed by one
-  rooted at `unifi`. It must never again decide a retraction on its own.
+  rooted at `unifi`. It must never decide a retraction on its own.
 
-  **The cost is stated, not hidden.** A config genuinely left behind by an
+  **What that costs.** A config genuinely left behind by an
   *earlier run of this daemon* — an older topic shape, a device unplugged while
   the daemon was stopped — was also not published by *this* process, so it is
-  no longer cleared either. It is unreachable to the sweep and reported instead:
+  not cleared either. It is unreachable to the sweep and reported instead:
 
   - `coordinator.reconcile_unclaimed` (Info) — this daemon's shape, not
     claimed by this process, and the class that would have published it **has**
     reported. An operator who runs no second console can clear these by hand,
     one empty retained publish each; the log line says so.
-  - `coordinator.reconcile_unclaimed_unready` (Warn, since PR #29) — the same
+  - `coordinator.reconcile_unclaimed_unready` (Warn) — the same
     shape with the opposite provenance: the class that would have published it
     has **not** reported in this run, so its absence from `Announced` may mean
     only that its source is down. With the classic layer failing, every
     site-health config this daemon publishes lands here. These are named as
     explicitly **not** safe to clear — otherwise a three-minute console outage
     becomes a fleet deleted by hand.
-
-  A stale entity an operator can see and delete is a better outcome than a
-  neighbour's fleet deleted silently, which is what the alternative did.
 
   **The sweep is gated per class** (device / client / site / WLAN) on that
   class's source having reported. An empty announced set means "not polled
@@ -880,8 +868,48 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   still tidied.
 - **HA birth message:** the daemon subscribes to `HASS_BIRTH_TOPIC`
   (default `homeassistant/status`, whatever `HASS_BASE_TOPIC` is) and
-  republishes the whole discovery `HASS_BIRTH_GRACETIME` seconds after HA
-  announces `online`.
+  republishes the infrastructure devices' configs `HASS_BIRTH_GRACETIME`
+  seconds after HA announces `online`. The configs are retained, so this
+  only matters for a broker that no longer holds them; a reconnect to the
+  broker republishes every class.
+
+### 6.6 One config per entity, not a device bundle
+
+Home Assistant also accepts one discovery document per device that carries
+all of its entities (a device bundle). This daemon publishes one retained
+config per entity instead, and the reason is the missing instance identity
+of §6.5.
+
+Two consoles bridged with the shipped configuration agree in config topics,
+`unique_id`s, `device.identifiers` and `default_entity_id`s for the site
+plane. Entity by entity they overwrite single configs. A bundle is **one**
+retained topic with the device's whole entity set, so the two daemons would
+replace each other's set on every publish, and any difference between them —
+language, controls, classic layer — would take entities away.
+
+An identity that separates the two has to be per console, stable, and known
+before the first publish. It cannot go into the `unique_id` or
+`device.identifiers`: Home Assistant would register every existing entity a
+second time, without its history. What it may enter is the node id segment
+of the config topic, and then:
+
+- the retraction of the per-entity configs has to render their five-segment
+  topics from `device.identifiers[0]` and not from the new node id, through a
+  `publisher.LegacyTopicFunc` of this bridge
+  (`publisher.Config.LegacyEntityTopics` replaces go-hamqtt's default form);
+- `hass.Discovery.ConfigFilter` and `IsOwnConfig` have to learn the
+  four-segment form, or the sweep of §6.5 does not see the bundles.
+
+Whether Home Assistant accepts a `device_tracker` as a component of such a
+document is not verified.
+
+`internal/hass/hamqtt.go` renders the same payloads through go-hamqtt's
+model, per entity and as bundles; tests hold that rendering byte-equal to
+what is published. The slug stays this package's own: Home Assistant turns
+`ä` into `a`, go-hamqtt's `topic.Slug` into `ae`, and the seed of an entity
+id must match Home Assistant's. The `origin` block carries only the name,
+because a version in it would rewrite every retained config with every
+release.
 
 ---
 
@@ -923,9 +951,9 @@ production:
 | any `REFRESH_*` below 5 s                                                | error (rate-limit protection) |
 | `CLIENTS.MAX` > 500                                                      | warning   |
 
-The hard coupling "filter dimension ⇒ classic layer" matters: an SSID filter
-without classic data would let every client through, because the field stays
-empty — the opposite of what the user asked for.
+The hard coupling "filter dimension ⇒ classic layer" matters: without
+classic data the SSID of every client stays empty, so an SSID filter would
+drop all of them.
 
 ### 7.3 Handling secrets
 
@@ -946,17 +974,17 @@ empty — the opposite of what the user asked for.
 | Loop      | Default | Content                                                                    |
 | --------- | ------- | -------------------------------------------------------------------------- |
 | `clients` | 30 s    | client list → presence. Sets presence latency.                             |
-| `devices` | 60 s    | device list (state, firmware, update available) + per-device statistics    |
+| `devices` | 60 s    | device list (state, firmware, update available)                            |
+| `device_stats` | 60 s | per-device statistics (`REFRESH_DEVICE_STATS`, else as `devices`)        |
 | `health`  | 60 s    | site health (classic layer only)                                           |
-| `static`  | 3600 s  | controller info, site list, network catalogue **with subnets**, WLAN catalogue, **device details** (ports, radios, uplink) |
+| `static`  | 3600 s  | network catalogue **with subnets**, WLAN catalogue, **device details** (ports, radios, uplink) |
 
-Each loop is its own goroutine under an `errgroup`, as in `go-mtec2mqtt`. An
-error in one loop does **not** stop the others; only an unrecoverable startup
-failure aborts.
+Each loop is its own goroutine under an `errgroup`. An error in one loop does
+**not** stop the others, except a refused credential (§8.4).
 
 ### 8.2 The N+1 problem, twice over
 
-Three list endpoints need per-object follow-ups (§2.2), which dominates
+Two list endpoints and the statistics need per-object requests (§2.2), which dominates
 the request budget:
 
 | Data              | Requests            | Changes            | Belongs in    |
@@ -978,15 +1006,11 @@ Further mitigations:
 - **Bounded worker pool** (4 concurrent) for every fan-out, instead of
   sequential or unbounded. A console also routes the household's traffic;
   opening 25 connections at once is impolite.
-- **Skip offline devices** for the statistics call — they return nothing
-  useful anyway.
+- **Skip offline devices** for the statistics call — a sample says nothing
+  about a device that is not running.
 - **Optional decoupling:** `REFRESH_DEVICE_STATS` may be set larger than
   `REFRESH_DEVICES` when the console is under load. The device list (cheap)
   stays fast, the statistics (expensive) go slower.
-- **Classic optimisation:** with the classic layer active, a single
-  `GET /stat/device` returns list, details *and* statistics. The facade
-  takes that route automatically when available — one request instead of
-  `1 + 2N`. The Integration API remains the fallback.
 
 `firmwareVersion` and `firmwareUpdatable` are already in the device
 **overview**, so the update sensor needs no detail call — which is why
@@ -1007,13 +1031,14 @@ a broker that lost its retained store. The key is ignored if still set.
 
 ### 8.4 Rate limits and backoff
 
-- `429` → honour `Retry-After`, pause the loop, warn.
-- `5xx`/network errors → exponential backoff (1 s → 60 s) with jitter, then
-  back to the normal cadence.
-- `401` on the Integration API → **fatal for that loop**, logged loudly: the
-  API key is invalid and retrying will not help.
-- `401`/`api.err.LoginRequired` on the classic API → one re-login attempt,
-  backoff if that fails too.
+- `429` → wait as long as `Retry-After` says, warn, try again.
+- `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) with
+  jitter.
+- Both are tried `HTTP_RETRIES` times; then the request has failed and the
+  loop goes on at its normal cadence.
+- `401`/`403` in a poll loop → **the daemon ends** with that error: the
+  credentials or the role behind them are wrong, and retrying will not help.
+- `401`/`api.err.LoginRequired` on the classic API → one re-login attempt.
 
 ---
 
@@ -1021,16 +1046,15 @@ a broker that lost its retained store. The key is ignored if still set.
 
 | Situation                     | Behaviour                                                                                                                                   |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| Console unreachable           | backoff retry, publish `unifi/bridge/error`, entities keep their last (retained) value, bridge status stays `online`                         |
-| Console gone for > 5 min      | additionally set every device availability to `offline`                                                                                     |
-| API key invalid               | fatal at startup; at runtime: loud warning + stop that loop                                                                                 |
+| Console unreachable           | backoff retry, publish `unifi/status/bridge/error`; a failed device poll sets `unifi/connected` to `1`, so entities are unavailable until the console answers |
+| API key invalid               | fatal, at startup and at runtime (§8.4)                                                                                                     |
 | Classic login fails           | warning, disable classic capabilities, the official path keeps running                                                                       |
 | Unknown response field        | ignore (`json.Decoder` without `DisallowUnknownFields`)                                                                                     |
-| Expected field missing        | zero value, debug log — not an error. Ubiquiti adds and removes fields.                                                                     |
+| Expected field missing        | zero value — not an error                                                                                                                   |
 | MQTT broker gone              | the `go-mqtt` lifecycle reconnects; the `Breaker` keeps publishes from hanging on the ack timeout                                            |
 | MQTT broker degraded          | `mqtt.Breaker` opens after 5 failures, publishes fail fast                                                                                   |
 | Actuator call fails           | log the error, re-read state from the console (no optimistic update)                                                                        |
-| Unknown `DeviceState`         | pass through as `UNKNOWN`, keep the raw value in the `attributes` JSON                                                                       |
+| Unknown `DeviceState`         | published as `UNKNOWN`                                                                                                                       |
 
 **No optimistic state updates:** when HA flips a switch, the command is
 issued and then an out-of-band poll of the affected object is triggered. The
@@ -1043,7 +1067,7 @@ permanently.
 ## 10. Security
 
 - **Least privilege:** with `CONTROLS.ENABLE: false` a read-only admin
-  suffices for the API key. That is the documented recommendation.
+  suffices for the API key.
 - **TLS to the console:** `VERIFY_TLS: false` is the default because consoles
   serve a self-signed certificate on their LAN IP. The daemon warns about it
   once at startup. `CA_FILE` is the documented better alternative: trust the
@@ -1057,7 +1081,8 @@ permanently.
 - **Web UI binds to `127.0.0.1` by default** with optional basic auth. The
   add-on binds `0.0.0.0` but is only reachable through the Ingress proxy.
 - **The container runs as `nonroot`** in the distroless image.
-- `gosec` and CodeQL run in CI, `govulncheck` via `make vuln`.
+- CodeQL runs in CI, `gosec` as part of `make lint`, `govulncheck` via
+  `make vuln`.
 
 ---
 
@@ -1072,85 +1097,79 @@ permanently.
 | Filters       | table-driven unit tests                | client filter ordering, `MAX` truncation         |
 | Discovery     | snapshot comparison of payloads        | HA entity definitions, `unique_id` stability     |
 | Coordinator   | stub facade + fake MQTT                | poll sequence, change detection, orphan cleanup  |
-| Presence      | injected clock                         | `AWAY_TIMEOUT` logic without waiting             |
-| End-to-end    | `go-mqtt` mock broker + mock console   | startup path, LWT, reconnect                     |
+| Presence      | `testing/synctest`'s virtual clock      | `AWAY_TIMEOUT` logic without waiting             |
+| Upgrade       | an in-memory retained store            | what 1.x left on the broker, settled             |
 
 ### 11.2 Obtaining fixtures
 
-`script/capture-fixtures.sh` calls every relevant endpoint with a real API
-key, **redacts** MACs, IPs, serial numbers and names through a fixed
-substitution scheme, and writes the result to
-`internal/unifi/integration/testdata/`. That anchors the decoders to real
-responses without identifying data entering the repository. It also stores
-the console's own OpenAPI document so schema drift between Network versions
-is visible.
-
-Because the schema is already pinned by the published specification (§2.5),
-the committed fixtures are hand-written against that schema where no capture
-from real hardware exists yet — clearly marked as such in the file header.
-Replacing them with captured output is a drop-in operation.
+The committed fixtures in `internal/unifi/integration/testdata/` are
+hand-written against the schema (§2.5); the README beside them says how.
+`script/capture-fixtures.sh` reads the same endpoints from a console with a
+real API key, **redacts** MACs, IPs, serial numbers, UUIDs and names through
+a fixed substitution scheme, and writes the result for comparison. It also
+stores the console's own OpenAPI document so schema drift between Network
+versions is visible.
 
 ### 11.3 Not tested
 
-Live operation against a real console is not automatable (there is no UniFi
-test container). Actuator calls (restart, power-cycle) are verified against
-the mock and once manually against real hardware — documented as a checklist
-in the PR.
+Live operation against a real console is not automated. Actuator calls
+(restart, power-cycle) are tested against the mock only.
 
 ---
 
-## 12. Roadmap
+## 12. Diagnostic reports
 
-| Phase | Content                                                                                                            | Result                            |
-| ----- | ------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
-| **0** | **Project setup** — Makefile, linters, CI, CodeQL, Dependabot, release workflows, Docker, HA add-on packaging, skeleton | ✅ done                        |
-| **1** | **Spec verification (§2.5), `internal/model`, `internal/config`, `internal/unifi` + integration client, fixtures**   | ✅ done — `unifi2mqtt --once` reports the full site inventory |
-| **2** | **`internal/coordinator` + MQTT publication, bridge LWT, change detection**                                        | ✅ done — 363 topics on the broker |
-| **3** | **`internal/hass` — discovery for devices, ports; orphan cleanup, birth message, localisation table**              | ✅ done — 345 entities in HA        |
-| **4** | **Clients: filter engine, presence with `AWAY_TIMEOUT`, `device_tracker` discovery**                               | ✅ done — 7 of 121 clients on the reference site |
-| **5** | **`internal/unifi/classic` — login/CSRF, health, SSID/signal enrichment; SSID filter becomes available**           | ✅ done — site health + full filtering |
-| **6** | **Actuators: command queue, buttons/switches, write-back with follow-up poll**                                     | ✅ done — verified on real hardware |
-| **7** | **`internal/web` — diagnostic SPA, Ingress panel**                                                                 | ✅ done                            |
-| **8** | **Documentation pass, release 1.0.0**                                                                              | ✅ done                            |
-| **9** | Optional: WebSocket event stream as a poll accelerator (§2.4)                                                      | sub-second client event latency   |
+The web UI offers reports built by go-bridgeui's `diagreport`; `internal/diag`
+is this bridge's part of them. A report exists for the start, for a console
+connection that failed or came back, and for a command that failed.
 
-Phase 5 is the only one depending on an unofficial interface and is therefore
-deliberately late.
+**A code names what the bridge could see**, not a guess at the cause:
+
+| Signal                                                                  | Code |
+| ----------------------------------------------------------------------- | ---- |
+| the configuration does not validate                                     | `config-invalid` |
+| the console's answer to a request: `401`, `403`, `429`, `5xx`           | `api-key-refused`, `capability-forbidden`, `rate-limited`, `console-server-error` |
+| no answer; a refused certificate; an answer that does not decode        | `console-unreachable`, `console-tls`, `console-bad-response` |
+| no path prefix answers `/v1/info`                                       | `integration-api-missing` |
+| `SITE` matches no site; the site's reference is a reserved topic level  | `site-not-found`, `site-reserved` |
+| the console reports a version below the supported floor (a hint)        | `console-version-untested` |
+| the classic login is refused, or asks for a second factor               | `classic-login-failed`, `classic-2fa-required` |
+| a command: topic not routable, object unknown, classic layer off, `4xx`, queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
+
+What the console says in an error body is quoted, not interpreted, apart
+from the classic API's `meta.msg` for an expired session and a second
+factor.
+
+**What a report never carries.** The four secrets of §7.3 are removed from
+every text. The public variant also replaces the console's host, the site's
+id and names, the broker, account names, and the devices' MACs, ids, names
+and addresses. Clients appear in both variants **as counts only** — by type,
+guest state, VLAN and uplink device — never by name, MAC, address or SSID.
+
+The learn recording only listens to the polls and causes no request of its
+own; its resolution is `REFRESH_DEVICES`. Statistics are left out of it,
+because they change with every poll.
+
+Reports are kept in `$UNIFI_DATA_DIR/diagreports` (`/data` in the add-on),
+otherwise under `$XDG_STATE_HOME/unifi2mqtt` or `~/.local/state/unifi2mqtt`.
+`--once` keeps none.
 
 ---
 
-## 13. Open questions
+## 13. Limits
 
-**Resolved since the first draft:**
-
-- ~~Exact Integration API field names~~ — settled via the OpenAPI spec
-  (§2.5). Every type in §4 is bound to it.
-- ~~PoE power draw per port~~ — settled: absent from the Integration API,
-  classic layer only (§2.2 footnote 3).
-- ~~Whether the list endpoints suffice~~ — settled by running against a
-  live console: `/networks` and `/devices` both omit fields their detail
-  counterparts carry, so both fan out (§2.2, §8.2).
-- ~~Localisation scope~~ — settled: English entity_id seeds and `unique_id`s,
-  localised friendly names (§6.2), matching the sibling projects.
-- ~~Minimum Network version~~ — settled at **10.5**: the specs of 10.5.67 and
-  10.6.90 are identical for every schema this project reads, and 10.5.67 is
-  the reference installation. The daemon reads `GET /v1/info`
-  (`applicationVersion`) at startup, logs it, and warns below 10.5 instead of
-  refusing to run — an older console may still work, it is simply untested.
-- ~~A curl-pipe systemd installer~~ — dropped. Docker, the Home Assistant
-  add-on and the plain release binary cover the installation paths; a
-  bespoke installer script is not maintained here.
-
-**Still open:**
-
-1. **Multi-site** — the concept assumes one site per daemon instance (the
-   `SITE` key). The topic layout already carries `<site>`, so extending to
-   several sites is additive. Whether it is needed is decided after phase 4.
-2. **Toggling a WLAN through the official API** — `PUT /wifi/broadcasts/{id}`
-   exists but expects the full configuration object. Whether a safe
-   read-modify-write for just `enabled` is possible without silently
-   resetting settings when the schema grows is assessed in phase 6. Until
-   then: classic.
+1. **Minimum Network version: 10.5.** The daemon reads `GET /v1/info`
+   (`applicationVersion`) at startup, logs it, and warns below 10.5 instead
+   of refusing to run. The Integration API itself is older — the archived
+   specifications have `/v1/info` from 9.0.99 and the network and WLAN
+   catalogues from 10.0.162 — so an older console may work; it is not
+   tested.
+2. **Toggling a WLAN goes through the classic layer.**
+   `PUT /wifi/broadcasts/{id}` expects the full configuration object. A
+   read-modify-write for just `enabled` would drop a setting the daemon does
+   not know as soon as the schema grows.
+3. **One site per daemon** (the `SITE` key). The topic layout carries
+   `<site>`, so several sites would be additive.
 
 ---
 
@@ -1161,5 +1180,4 @@ deliberately late.
 - [beezly/unifi-apis — archived OpenAPI specifications per Network version](https://github.com/beezly/unifi-apis)
 - [uchkunr/unifi-best-practices — cross-flavour API reference](https://github.com/uchkunr/unifi-best-practices)
 - [Ubiquiti Community Wiki — classic controller API](https://ubntwiki.com/products/software/unifi-controller/api)
-- [go-mtec2mqtt](https://github.com/SukramJ/go-mtec2mqtt) — structural blueprint
-- [go-mqtt](https://github.com/SukramJ/go-mqtt) — MQTT client
+- [go-mqtt](https://github.com/SukramJ/go-mqtt), [go-hamqtt](https://github.com/SukramJ/go-hamqtt) and [go-bridgeui](https://github.com/SukramJ/go-bridgeui) — MQTT client, publishing planes and web UI

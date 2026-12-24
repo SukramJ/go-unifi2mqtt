@@ -60,12 +60,9 @@ func newTestDiscovery(lang string) *Discovery {
 // TestSiteNameFallsBackToTheAddressingToken covers the one branch no
 // scenario reaches.
 //
-// F14 made both the health plane and the SSID switches name the site
-// after Site.Name. A console that reports no display name would then
-// leave the device called "UniFi Site " — and the SSID switches, which
-// used Site.Internal unconditionally before F14, would be the half that
-// regressed. The fallback is what stops that, and without this test it
-// would be an untested branch.
+// The health entities and the SSID switches name the site after
+// Site.Name. A console that reports no display name would leave the
+// device called "UniFi Site "; the addressing token stands in then.
 func TestSiteNameFallsBackToTheAddressingToken(t *testing.T) {
 	t.Parallel()
 
@@ -638,28 +635,21 @@ func TestUnnamedDeviceGetsAFallbackName(t *testing.T) {
 	}
 }
 
-// TestEveryBinarySensorCanReportBothStates is the regression for F1 of
-// notes/adr0070-phase9-measurement.md.
+// TestEveryBinarySensorCanReportBothStates holds every binary sensor to
+// a value_template, or a pair of payloads, that covers its whole topic.
 //
 // A binary sensor matches an inbound payload against payload_on and
-// payload_off and does nothing at all with anything else. The device
-// "reachable" sensor named payload_on: "ONLINE" and no payload_off — an
-// empty string, dropped by omitempty, leaving Home Assistant's schema
-// default of "OFF" — while the topic carries every model.DeviceState
-// string, none of which is "OFF". So the sensor turned on at the first
-// ONLINE and could match nothing on OFFLINE, ADOPTING, UPDATING or any
-// of the rest: a connectivity sensor that reports a permanently
-// reachable device whatever the console says, and stays available while
-// doing it.
+// payload_off and does nothing at all with anything else. A "reachable"
+// sensor with payload_on "ONLINE" alone would turn on at the first
+// ONLINE and match nothing on OFFLINE, ADOPTING, UPDATING or any of the
+// rest, because Home Assistant's default payload_off is "OFF": a
+// connectivity sensor that never reports a loss, and stays available
+// while doing it.
 //
-// The measurement could not settle whether Home Assistant leaves such
-// an entity latched or blanks it to "unknown". This test does not need
-// the answer: what it requires is that no third outcome is reachable at
-// all — every value the state topic can carry has to render as exactly
-// payload_on or payload_off. A value_template that maps the whole
-// domain onto the two payloads is the only shape with that property,
-// which is why this asserts over the real state vocabulary rather than
-// asserting that the two keys are merely present.
+// So no third outcome may be reachable at all: every value the state
+// topic can carry has to render as exactly payload_on or payload_off.
+// This asserts over the real state vocabulary rather than asserting that
+// the two keys are merely present.
 func TestEveryBinarySensorCanReportBothStates(t *testing.T) {
 	t.Parallel()
 

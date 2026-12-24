@@ -31,7 +31,7 @@ recommended setup.
 | Object | Entities |
 | --- | --- |
 | Device | state, reachable, uptime, CPU, memory, uplink TX/RX, firmware, update available |
-| Port | link, speed, PoE state, PoE watts (classic layer) |
+| Port | link, speed, PoE state |
 | Radio | channel, TX retries |
 | Client | presence (`device_tracker`), IP, signal (classic layer) |
 | Site | WAN connectivity, WAN IP, latency, throughput, client counts (classic layer) |
@@ -231,8 +231,9 @@ newest 20 reports per kind are kept in `/data/diagreports`.
 different console. Regenerate it under Settings → Control Plane →
 Integrations.
 
-**`404` on `/proxy/network/integration/v1/…`** — the console runs a
-Network version older than 10.5.
+**`404` on `/proxy/network/integration/v1/…`** — the console's
+UniFi Network has no Integration API, or `unifi_host` is no UniFi console.
+Update to Network 10.5 or newer.
 
 **Classic login fails with "Invalid username or password"** — UniFi OS
 answers a rejected login with HTTP 403. Check that the account is a
@@ -245,8 +246,8 @@ IP; it presents a self-signed certificate.
 
 **No entities appear** — check that `hass_enable` is on, the MQTT
 integration is configured, and the log shows a successful broker
-connect. After a Home Assistant restart the add-on re-announces
-everything automatically.
+connect. The entities' configs are retained on the broker, so they are
+there again after a Home Assistant restart.
 
 **An entity is stuck `unavailable` and nothing publishes to it** — it may
 be a leftover discovery config from an earlier run. The add-on does

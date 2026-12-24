@@ -6,7 +6,7 @@
   "model": "U6-Pro",
   "supported": true,
   "state": "ONLINE",
-  "firmwareVersion": "6.6.55",
+  "firmwareVersion": "7.0.101",
   "firmwareUpdatable": false,
   "adoptedAt": "2026-02-20T19:05:00Z",
   "configurationId": "cfg-def456",

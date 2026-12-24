@@ -17,7 +17,7 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
 
-// Unit pins for the go-hamqtt rendering path — ADR 0070 phase 9, step 4.
+// Unit pins for the go-hamqtt rendering path.
 //
 // The byte-equality proof lives in internal/coordinator, against the
 // five pinned scenario goldens. This file pins the pieces that proof
@@ -65,12 +65,11 @@ func findEntity(t *testing.T, g *hamqttGroup, key string) *hamqttEntity {
 // composes nothing of its own: every topic it renders comes back out of
 // the [Topics] implementation it was given.
 //
-// That is the whole reason it exists in this shape. F10 counted 22
-// places in this tree that compose an MQTT topic string, 18 of which
-// remain; a Layout that re-formatted "<root>/<site>/device/<mac>/<key>"
-// would be the 23rd, agreeing today and free to drift tomorrow, with
-// the symptom being an entity that stays "unknown" forever and nothing
-// in any log.
+// That is the whole reason it exists in this shape. A Layout that
+// re-formatted "<root>/status/<site>/device/<mac>/<key>" would be a
+// second spelling, agreeing today and free to drift tomorrow, with the
+// symptom being an entity that stays "unknown" forever and nothing in
+// any log.
 func TestHamqttLayoutDelegatesToTheTopicsContract(t *testing.T) {
 	t.Parallel()
 
@@ -232,8 +231,8 @@ func TestHamqttLayoutIgnoresBucketAndChannel(t *testing.T) {
 
 // --- the context overrides --------------------------------------------
 
-// TestHamqttObjectIDReproducesTheComposition is measurement F4, as an
-// assertion.
+// TestHamqttObjectIDReproducesTheComposition pins what the entity-id
+// seed is made of.
 //
 // The entity-id seed is collapseTokens(slugify(name)+"_"+slugify(key)),
 // a composition rather than a normaliser applied to one string. The
@@ -307,26 +306,23 @@ func TestHamqttUniqueIDIsThisBridgesFormula(t *testing.T) {
 		t.Errorf("the library's own UniqueID also yields %q; the override is inert", got)
 	}
 	// And the component key must stay the topic segment, not the id's
-	// suffix — F5's third condition.
+	// suffix: it is what a retraction renders its topic from.
 	if e.Key() == "client_ip" {
-		t.Error("the component key is the unique id's suffix; the retraction at step 6 " +
-			"would then render a topic this bridge never published")
+		t.Error("the component key is the unique id's suffix; a retraction would " +
+			"then render a topic this bridge never published")
 	}
 }
 
-// TestHamqttNodeIDIsTheDeviceIdentifier pins F5's first condition — and
-// names it as an equivalent override rather than claiming it as a
-// correction.
+// TestHamqttNodeIDIsTheDeviceIdentifier pins the node id to the device
+// identifier, and names the override as an equivalent one.
 //
 // publisher.SupersededTopics keys the retraction on the bundle's node
-// id, and this bridge publishes device.identifiers[0] in that segment
-// on 315 of 315 configs. go-hamqtt's own discovery.NodeID is
-// topic.Slug(dev.UID()), which happens to reproduce every identifier
-// this bridge composes, because they are already lower-case ASCII with
-// "_" and "-". So the override changes nothing today. Both halves are
-// asserted: that the default agrees on the real identifier shapes, and
-// that the two differ on an identifier that is not already slug-shaped
-// — otherwise the premise could rot without a word.
+// id, and this bridge publishes device.identifiers[0] in that segment.
+// go-hamqtt's own discovery.NodeID is topic.Slug(dev.UID()), which
+// reproduces every identifier this bridge composes, because they are
+// lower-case ASCII with "_" and "-". Both halves are asserted: that the
+// default agrees on the real identifier shapes, and that the two differ
+// on an identifier that is not already slug-shaped.
 func TestHamqttNodeIDIsTheDeviceIdentifier(t *testing.T) {
 	t.Parallel()
 
@@ -343,7 +339,7 @@ func TestHamqttNodeIDIsTheDeviceIdentifier(t *testing.T) {
 		}
 		if got := discovery.NodeID(dev); got != id {
 			t.Errorf("the library's default NodeID renders %q for identifier %q; the override "+
-				"has stopped being equivalent and step 6 now depends on it", got, id)
+				"has stopped being equivalent", got, id)
 		}
 	}
 	// The premise: the two are not the same function, they merely agree
@@ -357,17 +353,14 @@ func TestHamqttNodeIDIsTheDeviceIdentifier(t *testing.T) {
 
 // --- availability ------------------------------------------------------
 
-// TestHamqttAvailabilityIsTwoLevelWithATemplate is measurement F8.
+// TestHamqttAvailabilityIsTwoLevelWithATemplate pins the two levels.
 //
-// The library's shape is already right — a list, mode "all", resolved
-// per entity — so the bridge-only split costs nothing but a
-// hamodel.BridgeOnly. Under the mqtt-smarthome layout the two entries
-// are go-hamqtt's own: `<name>/connected` read through
-// ConnectedAvailability and the device's `online` item read through
-// OnlineAvailability. What differs from discovery.StdContext is the
-// slot the device level comes from, which is why the method is
-// overridden; both are asserted, so the override cannot go inert
-// unnoticed.
+// Under the mqtt-smarthome layout the two entries are go-hamqtt's own:
+// `<name>/connected` read through ConnectedAvailability and the device's
+// `online` item read through OnlineAvailability. What differs from
+// discovery.StdContext is the slot the device level comes from, which is
+// why the method is overridden; both are asserted, so the override
+// cannot go inert unnoticed.
 func TestHamqttAvailabilityIsTwoLevelWithATemplate(t *testing.T) {
 	t.Parallel()
 
@@ -410,7 +403,7 @@ func TestHamqttAvailabilityIsTwoLevelWithATemplate(t *testing.T) {
 	got := std.Availability(g.dev, e)
 	if len(got) == 2 && got[1] == cpu.Availability[1] {
 		t.Error("discovery.StdContext already renders this bridge's second availability level; " +
-			"the override is inert and F8 has been resolved elsewhere")
+			"the override is inert")
 	}
 }
 
@@ -486,18 +479,12 @@ func TestHamqttStatusObjectEncodingIsLoadBearing(t *testing.T) {
 
 // --- device_tracker -----------------------------------------------------
 
-// TestHamqttRendersADeviceTracker answers as much of the measurement's
-// open device_tracker question as a unit test can.
-//
-// Three of the 315 published configs are device_tracker, a platform no
-// other bridge in the programme has, and §3.4 of the measurement names
-// "can a bundle carry a device_tracker" as an open live-HA question.
-// The rendering half is settled here and in
+// TestHamqttRendersADeviceTracker holds the rendering half of a
+// device_tracker inside a bundle, together with
 // TestHamqttBundlesValidate: the library has a typed field set for the
 // platform, renders all three of its keys, and discovery.Validate
-// accepts it both as a body and inside a bundle. Only the runtime half
-// — whether Home Assistant itself accepts the component — is left, and
-// no unit test can reach it.
+// accepts it both as a body and inside a bundle. Whether Home Assistant
+// accepts such a component in a device document is not verified.
 func TestHamqttRendersADeviceTracker(t *testing.T) {
 	t.Parallel()
 
@@ -536,23 +523,10 @@ func TestHamqttRendersADeviceTracker(t *testing.T) {
 
 // --- the client device block ----------------------------------------------
 
-// TestClientDeviceBlockOmitsTheManufacturer is F15, fixed.
-//
-// clientDeviceInfo used to set Manufacturer to "" because a network
-// client has none, and deviceInfo.Manufacturer carried no `omitempty`,
-// so 36 client configs published `"manufacturer": ""`. That was the one
-// key of the 315 step 4 could not reproduce:
-// discovery.DeviceInfo.Manufacturer IS `omitempty`, so the library
-// renders the key absent — which is what Home Assistant reads the empty
-// string as anyway, and which is the correct spelling of "unknown".
-//
-// Step 4 established the library was right and carved the key out of
-// its byte comparison rather than forcing it through
-// Component.Extra["device"], which would have replaced exactly the part
-// of the payload under test. This is the fix that lets the carve-out
-// go: the shipped builder omits it too, and the whole device block —
-// not just the one key — is required to be byte-equal with no
-// exceptions.
+// TestClientDeviceBlockOmitsTheManufacturer: a network client has no
+// manufacturer this bridge can know, and the absent key is the spelling
+// of "unknown". The library renders it the same way, so the whole device
+// block — not just the one key — is required to be byte-equal.
 func TestClientDeviceBlockOmitsTheManufacturer(t *testing.T) {
 	t.Parallel()
 
@@ -573,7 +547,7 @@ func TestClientDeviceBlockOmitsTheManufacturer(t *testing.T) {
 	dev, _ := shipped["device"].(map[string]any)
 	if m, present := dev["manufacturer"]; present {
 		t.Errorf("the shipped client config still carries manufacturer=%#v; "+
-			"an absent key is the spelling F15 chose", m)
+			"an absent key is the spelling of unknown", m)
 	}
 	// The rest of the block must not have moved with it: this is the
 	// half that catches a fix that dropped more than the one key.
@@ -604,8 +578,8 @@ func TestClientDeviceBlockOmitsTheManufacturer(t *testing.T) {
 
 // --- the component key ----------------------------------------------------
 
-// TestHamqttComponentKeysAreTheObjectIDSegments pins F5's third
-// condition on the entities where it is not the identity function.
+// TestHamqttComponentKeysAreTheObjectIDSegments pins the component keys
+// on the entities where they are not the unique id's suffix.
 //
 // publisher.SupersededTopics renders the object-id segment from the
 // component's key inside the bundle, so on these five the key must be
@@ -630,7 +604,7 @@ func TestHamqttComponentKeysAreTheObjectIDSegments(t *testing.T) {
 		nodeID := d.newHamqttContext().NodeID(g.dev)
 		if wantUID == nodeID+"_"+key {
 			t.Errorf("%s: the unique id is <node_id>_<component key> after all; this test's "+
-				"premise has changed and these are no longer among F5's 21", key)
+				"premise has changed", key)
 		}
 	}
 

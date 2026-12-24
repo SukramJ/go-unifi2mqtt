@@ -27,20 +27,18 @@ import (
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
 )
 
-// The byte-equality proof — ADR 0070 phase 9, step 4.
+// The byte-equality proof.
 //
-// The question this file answers is the one the whole phase turns on:
-// does go-hamqtt reproduce this bridge's published discovery payloads
-// exactly, before step 6 makes the move irreversible? It is answered
-// against the five pinned goldens on disk — never against the builders
-// the library would replace, and never against a fixture this file
-// regenerates. Nothing here consults -update-surface-golden; the flag
-// is not reachable from any function in this file, and the five
-// SHA-256 literals in surface_pin_test.go are untouched by this PR.
+// The question this file answers: does go-hamqtt reproduce this bridge's
+// published discovery payloads exactly? It is answered against the five
+// pinned goldens on disk — never against the builders the library would
+// replace, and never against a fixture this file regenerates. Nothing
+// here consults -update-surface-golden; the flag is not reachable from
+// any function in this file.
 //
-// Nothing published. [failingPublisher] is the assertion of that rather
-// than a promise in a comment, and it drives every entry point the new
-// path has.
+// Nothing is published. [failingPublisher] asserts that rather than
+// promising it in a comment, and it drives every entry point the path
+// has.
 
 // --- reading the pins ------------------------------------------------
 
@@ -291,19 +289,6 @@ func renderedConfigs(t *testing.T, d *hass.Discovery, f hass.HamqttFleet) map[st
 // rather than a quietly smaller number in a log line.
 const hamqttTotalConfigs = 315
 
-// F15's carve-out used to live here.
-//
-// Step 4 could not reproduce `"manufacturer": ""` on 36 client configs
-// through the library — discovery.DeviceInfo.Manufacturer is
-// `omitempty`, so an empty manufacturer renders as an absent key — and
-// carved the one key out of the comparison under tight conditions
-// rather than forcing it through Component.Extra["device"], which would
-// have overridden exactly the part of the payload under test.
-//
-// The carve-out was temporary by construction and is gone: this bridge
-// now omits the key too, so the comparison below is byte-equality on
-// all 315 configs with no exceptions at all.
-
 // TestHamqttReproducesThePublishedConfigs is the headline.
 func TestHamqttReproducesThePublishedConfigs(t *testing.T) {
 	t.Parallel()
@@ -382,17 +367,17 @@ func TestHamqttInputsReproduceThePublishedConfigTopics(t *testing.T) {
 
 // --- the topic form ---------------------------------------------------
 
-// TestHamqttRetractionReproducesEveryPublishedConfigTopic is F5,
-// settled against running code rather than against the documentation.
+// TestHamqttRetractionReproducesEveryPublishedConfigTopic holds the
+// retraction topics to the published ones.
 //
 // publisher.SupersededTopics' default form renders
 // <prefix>/<platform>/<bundle.NodeID>/<component key>/config. Both
-// inputs are step-4 modelling choices, so this asserts the two that
-// matter — the node id IS device.identifiers[0] and the component key
-// IS the object-id segment — over every config the bridge publishes,
+// inputs are modelling choices of internal/hass, so this asserts the two
+// that matter — the node id IS device.identifiers[0] and the component
+// key IS the object-id segment — over every config the bridge publishes,
 // and asserts that the other candidate form reproduces NONE of them.
 // publisher.Config.LegacyEntityTopics REPLACES the default rather than
-// extending it, so naming LegacyTopicByUniqueID at step 6 would turn a
+// extending it, so naming LegacyTopicByUniqueID alone would turn a
 // working retraction into no retraction at all.
 func TestHamqttRetractionReproducesEveryPublishedConfigTopic(t *testing.T) {
 	t.Parallel()
@@ -458,8 +443,8 @@ func TestHamqttRetractionReproducesEveryPublishedConfigTopic(t *testing.T) {
 			"if the two candidates are no longer distinguishable this test proves nothing",
 			matched-unmatchedByUID, matched)
 	}
-	// The 21 of F5: the component key cannot be derived from the unique
-	// id, because on these it is not its suffix.
+	// On these the component key cannot be derived from the unique id,
+	// because it is not its suffix.
 	const wantDivergentUID = 21
 	if divergentUID != wantDivergentUID {
 		t.Errorf("unique_id != <node_id>_<key> on %d configs, want %d", divergentUID, wantDivergentUID)
@@ -470,8 +455,8 @@ func TestHamqttRetractionReproducesEveryPublishedConfigTopic(t *testing.T) {
 	}
 }
 
-// TestHamqttBundleWouldBeInvisibleToItsOwnReconcile records the second
-// half of F5: this daemon publishes in a strictly five-segment form
+// TestHamqttBundleWouldBeInvisibleToItsOwnReconcile records what the
+// sweep does not cover: this daemon publishes in a strictly five-segment form
 // (hass.ConfigFilter states it), and a device bundle is four segments,
 // so the sweep could not rebuild its topic or match it to a claim.
 func TestHamqttBundleWouldBeInvisibleToItsOwnReconcile(t *testing.T) {
@@ -493,14 +478,14 @@ func TestHamqttBundleWouldBeInvisibleToItsOwnReconcile(t *testing.T) {
 		topic := b.Topic("homeassistant")
 		if matchFilter(filter, topic) {
 			t.Errorf("the reconcile filter matches the bundle topic %q; "+
-				"F5's second half no longer holds and step 6 needs re-reading", topic)
+				"the sweep would see it, and CONCEPT.md §6.6 needs re-reading", topic)
 		}
 	}
 }
 
 // --- validation --------------------------------------------------------
 
-// hamqttOrigin is the origin every payload carries, per F7. It is the
+// hamqttOrigin is the origin every payload carries. It is the
 // production value and not a test literal: a test-only origin would let
 // the shipped path and the render path disagree on the one block that
 // decides whether a bundle is published at all.
@@ -509,13 +494,11 @@ func hamqttOrigin() discovery.Origin { return hass.HamqttOrigin() }
 // TestHamqttPayloadsPassDiscoveryValidate runs every rendered payload
 // through the schema check the library applies.
 //
-// The measurement recorded 18 refusals, all `button`, for `state_topic`
-// and `optimistic` — two keys the MQTT button schema does not declare,
-// emitted because neither of this repository's own struct fields had
-// `omitempty`. Step 2 fixed both. This confirms the refusals are gone,
-// and it is the check that gates step 6: a blocking result means the
-// bundle is not published at all, so the device loses every entity
-// rather than one key.
+// The case it guards is a key the platform's schema does not declare,
+// such as `state_topic` or `optimistic` on a button. Home Assistant
+// drops one silently in a single entity's config; go-hamqtt does not
+// publish a bundle with a blocking result, so the device would lose
+// every entity rather than one key.
 func TestHamqttPayloadsPassDiscoveryValidate(t *testing.T) {
 	t.Parallel()
 
@@ -554,17 +537,14 @@ func TestHamqttPayloadsPassDiscoveryValidate(t *testing.T) {
 	t.Logf("%d payloads validated: %d refused, %d advisory", checked, len(refusals), advisory)
 }
 
-// TestHamqttBundlesValidate is the same question in the form step 6
-// would publish, which is the form where a refusal is expensive: an
-// invalid bundle publishes nothing at all, so one bad component costs
-// its device every entity it has.
+// TestHamqttBundlesValidate is the same question in the bundle form,
+// which is the form where a refusal is expensive: an invalid bundle
+// publishes nothing at all, so one bad component costs its device every
+// entity it has.
 //
-// It also answers the measurement's open question about
-// `device_tracker` as far as a unit test can: three of the 315 configs
-// are trackers, a platform no other bridge in the programme publishes,
-// and they are carried inside a client's bundle here. What remains is
-// the runtime half — whether Home Assistant itself accepts a bundle
-// component on that platform — which only a live console can settle.
+// Clients carry a `device_tracker` inside their bundle here. Whether
+// Home Assistant accepts a bundle component on that platform is not
+// verified.
 func TestHamqttBundlesValidate(t *testing.T) {
 	t.Parallel()
 
@@ -608,17 +588,17 @@ func TestHamqttBundlesValidate(t *testing.T) {
 // TestHamqttFleetHasNoDeviceCollisions checks two things over every
 // surface scenario's rendered bundles. First, by hand, that each
 // bundle's device block has a non-empty first identifier — the primary
-// that go-hamqtt v0.42.0's Identity.Valid requires (api-162); the bundles
-// come from discovery.Render, which already refuses an invalid identity,
-// so this restates it on the rendered output. Second, that no bundle
-// collides with another under go-hamqtt decision 75: each bundle is
-// published through a real [hapub.Runtime.PublishBundle] on one runtime,
-// whose ErrDeviceCollision rule (a shared identifier or a shared MAC
-// connection, compared normalised, is one device) is the library's own,
-// not a second spelling of it. A client whose MAC equalled an
-// infrastructure device's, or two devices behind one placeholder MAC,
-// would fail here; in the per-entity form this bridge publishes, Home
-// Assistant's device registry would merge them.
+// that go-hamqtt's Identity.Valid requires; the bundles come from
+// discovery.Render, which already refuses an invalid identity, so this
+// restates it on the rendered output. Second, that no bundle collides
+// with another: each is published through a real
+// [hapub.Runtime.PublishBundle] on one runtime, whose ErrDeviceCollision
+// rule (a shared identifier or a shared MAC connection, compared
+// normalised, is one device) is the library's own, not a second spelling
+// of it. A client whose MAC equalled an infrastructure device's, or two
+// devices behind one placeholder MAC, would fail here; in the per-entity
+// form this bridge publishes, Home Assistant's device registry would
+// merge them.
 func TestHamqttFleetHasNoDeviceCollisions(t *testing.T) {
 	t.Parallel()
 
@@ -640,26 +620,14 @@ func TestHamqttFleetHasNoDeviceCollisions(t *testing.T) {
 	}
 }
 
-// go-hamqtt v0.34.0's discovery.CheckBundleAvailability was weighed
-// here and declined. It states, in the library's vocabulary, that no
-// component may list an availability topic the consumer does not
-// publish — measurement F8's trap, and the fix for two bridges in the
-// fan-out that shipped a greyed-out fleet. This repository already
-// asserts the same property, on the stronger side: TestAvailabilityModelIsTwoLevel
-// requires every second availability source of every *published*
-// config to be a topic the daemon wrote, and carries the 128/187 split
-// as a literal. Written and mutation-tested rather than argued: the
-// F8 mutation (hamqttLayout.Availability returning a dedicated
-// "<uid>/availability" topic) is caught by five assertions, four of
-// which predate any use of the new call, and the sixth added nothing.
+// go-hamqtt's discovery.CheckBundleAvailability is not used here. It
+// states that no component may list an availability topic the consumer
+// does not publish, and TestAvailabilityModelIsTwoLevel asserts the same
+// on the stronger side: it requires every second availability source of
+// every *published* config to be a topic the daemon wrote.
 
-// TestHamqttBundlesWithoutAnOriginAreRefused pins why the per-entity
-// render passes a zero origin and the bundle form cannot.
-//
-// The zero origin is what keeps 315 payloads free of an `origin` block
-// they do not carry today; a bundle with the same zero origin is
-// refused outright. Both halves are load-bearing and they pull in
-// opposite directions, so both are asserted.
+// TestHamqttBundlesWithoutAnOriginAreRefused pins why the origin is
+// passed to every render: a bundle without one is refused outright.
 func TestHamqttBundlesWithoutAnOriginAreRefused(t *testing.T) {
 	t.Parallel()
 
@@ -672,8 +640,8 @@ func TestHamqttBundlesWithoutAnOriginAreRefused(t *testing.T) {
 	for _, b := range bundles {
 		err := discovery.Validate(b)
 		if err == nil {
-			t.Errorf("bundle %s validates with no origin; step 7's origin block is no longer "+
-				"a prerequisite for step 6 and the sequencing can be revisited", b.NodeID)
+			t.Errorf("bundle %s validates with no origin; the origin block is no longer "+
+				"a prerequisite for a bundle", b.NodeID)
 			continue
 		}
 		if !strings.Contains(err.Error(), "origin.name") {
@@ -684,13 +652,9 @@ func TestHamqttBundlesWithoutAnOriginAreRefused(t *testing.T) {
 }
 
 // TestHamqttPerEntityPayloadsCarryTheOrigin is the other half, on the
-// bytes rather than on the validator.
-//
-// Step 4 asserted the opposite: the per-entity payloads carried no
-// origin, because the shipped ones did not. F7 inverted it — every
-// config on every plane now carries exactly {"name": "go-unifi2mqtt"},
-// and nothing more, so the retained bytes do not move with the version
-// the binary was linked at.
+// bytes rather than on the validator: every config on every plane
+// carries exactly {"name": "go-unifi2mqtt"}, and nothing more, so the
+// retained bytes do not move with the version the binary was linked at.
 func TestHamqttPerEntityPayloadsCarryTheOrigin(t *testing.T) {
 	t.Parallel()
 
@@ -725,20 +689,12 @@ func TestHamqttPerEntityPayloadsCarryTheOrigin(t *testing.T) {
 	}
 }
 
-// --- the site device's two names ---------------------------------------
+// --- the site device's name --------------------------------------------
 
-// TestHamqttSiteDeviceIsAnnouncedUnderOneName is F14, fixed.
-//
-// Step 4 found "unifi_site_default" announced as "UniFi Site Default"
-// by the seven health entities, which took Site.Name, and as "UniFi
-// Site default" by every SSID switch, which took Site.Internal. Per
-// entity that was invisible last-write-wins in Home Assistant's device
-// registry. A device bundle carries exactly ONE device block, so at
-// step 6 one of the two would have won by collection order — which
-// nothing stated, making the name a user sees a coin flip.
-//
-// Site.Name wins: Site.Internal is the API's addressing token and was
-// never a display string. The SSID switches are the half that changes.
+// TestHamqttSiteDeviceIsAnnouncedUnderOneName: a device bundle carries
+// exactly ONE device block, so the health entities and the SSID switches
+// have to agree on the site device's. The name is Site.Name;
+// Site.Internal is the API's addressing token and not a display string.
 func TestHamqttSiteDeviceIsAnnouncedUnderOneName(t *testing.T) {
 	t.Parallel()
 
@@ -750,7 +706,7 @@ func TestHamqttSiteDeviceIsAnnouncedUnderOneName(t *testing.T) {
 		t.Fatalf("device blocks still conflict on %d identities: %v", len(conflicts), conflicts)
 	}
 
-	// And the surviving name is the one F14 chose, on both planes —
+	// And the name is Site.Name's, on both planes —
 	// "no conflict" would also be satisfied by both reading the wrong
 	// field.
 	const want = "UniFi Site Default"
@@ -773,7 +729,7 @@ func TestHamqttSiteDeviceIsAnnouncedUnderOneName(t *testing.T) {
 
 // shippedSiteConfigs returns every config the SHIPPED builders put on
 // the synthetic site device: the health plane and the SSID switches,
-// the two paths F14 made agree.
+// the two paths that have to agree on its device block.
 func shippedSiteConfigs(t *testing.T, d *hass.Discovery, f hass.HamqttFleet) []hass.Entry {
 	t.Helper()
 	out, err := d.Health()
@@ -798,15 +754,15 @@ func shippedSiteConfigs(t *testing.T, d *hass.Discovery, f hass.HamqttFleet) []h
 
 // --- publishing nothing -------------------------------------------------
 
-// failingPublisher fails the test on contact. Step 4 changes no publish
-// path and nothing new reaches a broker; this is the assertion of that
-// rather than a promise in a doc comment.
+// failingPublisher fails the test on contact: the rendering path has no
+// publish path, and this asserts it rather than promising it in a doc
+// comment.
 type failingPublisher struct{ t *testing.T }
 
 func (f failingPublisher) Publish(
 	_ context.Context, topic string, _ []byte, _ mqtt.QoS, _ bool, _ ...mqtt.PublishOption,
 ) error {
-	f.t.Errorf("the go-hamqtt rendering path published to %s — step 4 publishes NOTHING", topic)
+	f.t.Errorf("the go-hamqtt rendering path published to %s; it must publish nothing", topic)
 	return nil
 }
 

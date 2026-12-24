@@ -66,11 +66,9 @@ func (s *fakeSubscriber) deliverRetained(t *testing.T, filters []string, msgs ma
 
 // sweepWindows are the filters the orphan sweep actually subscribes.
 //
-// ADR 0070 phase 9 step 5 moved the snapshot onto
-// [hapub.Runtime.Sweep]. Since go-hamqtt v0.42.0 (HQ-P1-peer-04) its
-// window subscribes `<prefix>/+/+/config` and `<prefix>/+/+/+/config`
-// instead of `<prefix>/#`: together they cover every discovery topic
-// form, and a retained birth on `<prefix>/status` no longer reaches the
+// The window subscribes `<prefix>/+/+/config` and
+// `<prefix>/+/+/+/config`: together they cover every discovery topic
+// form, and a retained birth on `<prefix>/status` does not reach the
 // birth watch through the window. The sweep also collects only retained
 // deliveries, which deliverRetained marks as such. Derived from the
 // runtime's own prefix rather than spelled again, and
@@ -435,30 +433,24 @@ func TestAFreshProcessClaimsNothing(t *testing.T) {
 	}
 }
 
-// TestOwnershipCannotSeparateTwoConsolesOnOneRoot is the hard case, and
-// it now asserts the fix rather than recording the defect.
+// TestOwnershipCannotSeparateTwoConsolesOnOneRoot is the hard case.
 //
-// go-mtec2mqtt's F4 (its PR #54) established the rule the programme
-// settled on: require the payload's state topic to sit under the
-// publishing instance's own identity, and claim nothing before that
-// identity is known. **This bridge has no such identity.** A state
-// topic here is `<root>/<site>/…`; the root is MQTT_TOPIC, which is
-// what the availability-topic check already reads, and the site segment
-// is `Site.Internal`, which is `default` on every UniFi console out of
-// the box. Two instances bridging two different consoles on one broker
-// with the shipped configuration therefore produce byte-identical state
+// Requiring the payload's state topic to sit under the publishing
+// instance's own identity separates two instances only where they have
+// one. **This bridge has no such identity.** A state topic here is
+// `<root>/status/<site>/…`; the root is MQTT_TOPIC, which is what the
+// availability-topic check already reads, and the site segment is
+// `Site.Internal`, which is `default` on every UniFi console out of the
+// box. Two instances bridging two different consoles on one broker with
+// the shipped configuration therefore produce byte-identical state
 // topics, config topics, availability topics and unique_ids for the
 // whole site plane, and no predicate over those strings separates them.
+// A sweep that relied on one would clear the other console's SSID switch
+// out of Home Assistant, which reports nothing when an entity disappears
+// with its retained config.
 //
-// PR #23 measured what that cost: this same test, driving this same
-// sweep, recorded that one console's daemon **cleared the other
-// console's SSID switch out of Home Assistant**. Home Assistant reports
-// nothing when an entity disappears with its retained config, so the
-// only symptom was entities gone.
-//
-// The rule is now a claim list instead of a predicate: the sweep may
-// retract only a topic this process published since it started. The
-// sibling console's switch fails that by construction, whatever it
+// The rule is a claim list instead of a predicate: the sweep may retract
+// only a topic this process published since it started. The
 // looks like — which is why the setup below still asserts that it looks
 // exactly like ours. If it stopped doing so, this test would pass while
 // measuring nothing.
@@ -515,12 +507,10 @@ func TestOwnershipCannotSeparateTwoConsolesOnOneRoot(t *testing.T) {
 	}
 }
 
-// TestAStaggeredUpgradeDoesNotDeleteTheSiblingsFleet is the shape that
-// falsified go-mtec2mqtt's "harmless" verdict one PR after it was
-// written, and that go-homeconnect2mqtt pinned in its PR #44: instance
-// A is upgraded and publishes a *different* catalogue, so its announced
-// set no longer names the topics the not-yet-upgraded instance B still
-// owns and keeps republishing.
+// TestAStaggeredUpgradeDoesNotDeleteTheSiblingsFleet: instance A is
+// upgraded and publishes a *different* catalogue, so its announced set
+// no longer names the topics the not-yet-upgraded instance B still owns
+// and keeps republishing.
 //
 // Here A and B bridge two different UniFi consoles to one broker under
 // one MQTT root — the configuration in which every identity string of
@@ -615,16 +605,13 @@ func runSweepOver(t *testing.T, h *harness, sub *fakeSubscriber, tree map[string
 	}
 }
 
-// The residual's only mitigation, pinned.
+// The one mitigation of what the sweep leaves behind, pinned.
 //
-// Phase 9 step 3 narrowed the sweep to what this process published and
-// paid for it with a stale config an operator now has to clear by hand.
-// The whole of what makes that trade honest is one log line: emitted,
-// at a level the shipped logger actually prints, naming the topics. All
-// three of those are asserted here because all three were mutated away
-// without a single test noticing — including the demotion to Debug,
-// which logCapture cannot see on its own since it answers Enabled for
-// every level.
+// The sweep is limited to what this process published, and the price is
+// a stale config an operator has to clear by hand. What makes that fair
+// is one log line: emitted, at a level the shipped logger actually
+// prints, naming the topics. All three are asserted here — the level
+// separately, since logCapture answers Enabled for every level.
 func TestUnclaimedConfigsAreReportedAtInfoWithTheirTopics(t *testing.T) {
 	t.Parallel()
 
@@ -670,12 +657,11 @@ func TestUnclaimedConfigsAreReportedAtInfoWithTheirTopics(t *testing.T) {
 // A config whose source never reported is not safe to clear, and the
 // line an operator reads must not say that it is.
 //
-// This is the finding that put an operator in a position to delete
-// their own entities. Readiness gated the retraction but not the
-// report, so a classic layer that failed for three minutes had every
-// one of this daemon's own site-health configs printed under "clear
-// them by publishing an empty retained payload to each" — advice that
-// deletes a live entity and its history out of Home Assistant.
+// Readiness gates the retraction and has to gate the report too: with a
+// classic layer that fails for three minutes, every one of this daemon's
+// own site-health configs would otherwise be printed under "clear them
+// by publishing an empty retained payload to each" — advice that deletes
+// a live entity and its history out of Home Assistant.
 func TestASilentSourcesConfigsAreNotReportedAsSafeToClear(t *testing.T) {
 	t.Parallel()
 
@@ -730,12 +716,9 @@ func TestASilentSourcesConfigsAreNotReportedAsSafeToClear(t *testing.T) {
 // awaitReady's timeout branch reports what is actually ready, not
 // everything.
 //
-// The dangerous direction is the one with no gate behind it: the
-// happy-path readiness checks are driven several times over, while the
-// branch taken after three minutes of a console that never answered had
-// nothing pinning it at all. Returning "everything ready" there would
-// mean a silent source's configs are treated as orphans of a source
-// that reported — which is the whole of finding 2's mechanism.
+// This is the branch taken after three minutes of a console that never
+// answered. Returning "everything ready" there would mean a silent
+// source's configs are treated as orphans of a source that reported.
 func TestAwaitReadyReportsOnlyWhatReportedWhenItTimesOut(t *testing.T) {
 	t.Parallel()
 

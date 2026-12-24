@@ -65,8 +65,8 @@ func healthSpecs() []spec {
 // forever (CONCEPT.md §3.3).
 func (d *Discovery) Health() ([]Entry, error) {
 	// The site name is a property of the Discovery, not a parameter:
-	// taking it here and Site.Internal in WLANControl is exactly how
-	// the site came to be announced under two names (F14).
+	// taking it here and Site.Internal in WLANControl would announce
+	// the one site device under two names.
 	info := d.siteDeviceInfo()
 
 	specs := healthSpecs()

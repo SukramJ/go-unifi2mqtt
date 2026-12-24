@@ -2,9 +2,8 @@
 // Copyright (C) 2026 The go-unifi2mqtt Authors.
 
 // Package version exposes build metadata injected at link time via
-// -ldflags. The defaults (Version=dev / Commit=none / BuildDate=
-// unknown) keep `go run` and unit tests working without a Makefile;
-// release builds overwrite them.
+// -ldflags. The defaults below keep `go run`, `go install` and unit
+// tests working without a Makefile; release builds overwrite them.
 package version
 
 // Build-time information. Populated by the Makefile / Dockerfile with

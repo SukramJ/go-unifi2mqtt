@@ -6,6 +6,6 @@
   "vlanId": 99,
   "default": false,
   "metadata": {
-    "type": "USER_DEFINED"
+    "origin": "USER_DEFINED"
   }
 }

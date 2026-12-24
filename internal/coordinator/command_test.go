@@ -187,10 +187,9 @@ func TestRetainedCommandsAreDropped(t *testing.T) {
 	}
 }
 
-// Rule 1: the handler runs inline in the MQTT read loop, the same
-// goroutine that decodes acknowledgements and feeds the keep-alive
-// watchdog. Blocking there makes the watchdog declare a healthy
-// connection dead.
+// Rule 1 of command.go: the handler parses and enqueues. Blocking in it
+// would hold up the router's worker until its queue is full and further
+// commands are refused.
 func TestHandlerNeverBlocks(t *testing.T) {
 	t.Parallel()
 

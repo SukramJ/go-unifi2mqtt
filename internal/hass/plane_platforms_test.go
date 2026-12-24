@@ -15,17 +15,11 @@ import (
 // it [publishedPlatforms] and [PublishedPlatforms] — to the Platform
 // const block it claims to enumerate.
 //
-// There were two production spellings of these five strings: the const
-// block the renderers write into a topic, and a hand-typed
-// map[string]bool in plane.go that [OwnsConfigTopic] judged by. PR #29
-// tied the *fixture* spelling to PublishedPlatforms and missed this
-// pair, which no test referenced at all. A platform added to one and
-// not the other is invisible to the orphan sweep in both directions —
-// never retracted, never reported — and nothing on the wire says so.
-//
-// publishedPlatforms is now derived from allPlatforms, so only one
-// spelling is left to drift, and this reads the declaration rather than
-// transcribing it a third time.
+// A platform the renderers write into a topic and [OwnsConfigTopic] does
+// not know is invisible to the orphan sweep in both directions — never
+// retracted, never reported — and nothing on the wire says so.
+// publishedPlatforms is derived from allPlatforms, and this reads the
+// declaration rather than transcribing it a second time.
 func TestAllPlatformsCoversTheConstBlock(t *testing.T) {
 	t.Parallel()
 

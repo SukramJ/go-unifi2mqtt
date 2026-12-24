@@ -1,3 +1,14 @@
+# Unreleased
+
+## Changed
+
+- **Heads and notices**: the heads of the files name "The go-unifi2mqtt
+  Authors" (`AUTHORS`); `THIRD-PARTY-NOTICES.md` names the linked modules,
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- **Comments, messages and pages**: statements about the UniFi APIs, Home
+  Assistant, MQTT and this bridge checked and corrected, among them what an
+  SSID filter does without the classic API.
+
 # Version 3.4.0 (2026-12-20)
 
 ## Added

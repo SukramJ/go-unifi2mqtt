@@ -332,13 +332,9 @@ func TestAnUnpublishedConfigIsNeverAnOrphan(t *testing.T) {
 // nested *under* the first one's: root "unifi/kitchen" against
 // stubTopics' "unifi".
 //
-// This is not a hypothetical shape. A review of go-homeconnect2mqtt
-// measured exactly it: its ownership predicate asked whether a payload's
-// topic sat under the instance's own MQTT root, and an instance rooted
-// at `homeconnect` therefore claimed every component of one rooted at
-// `homeconnect/kitchen`, because "homeconnect/kitchen/…" starts with
-// "homeconnect/". Driven over the real catalogue, 687 of 687 configs
-// were accepted and 510 live components tombstoned.
+// An ownership predicate that asks whether a payload's topic sits under
+// the instance's own MQTT root claims every config of such a nested
+// instance, because "unifi/kitchen/…" starts with "unifi/".
 type nestedTopics struct{}
 
 func (nestedTopics) DeviceTopic(mac model.MAC, key string) string {

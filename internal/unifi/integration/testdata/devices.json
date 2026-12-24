@@ -38,7 +38,7 @@
       "model": "U6-Pro",
       "state": "OFFLINE",
       "supported": true,
-      "firmwareVersion": "6.6.55",
+      "firmwareVersion": "7.0.101",
       "firmwareUpdatable": false,
       "features": ["accessPoint"],
       "interfaces": ["ports", "radios"]

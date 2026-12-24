@@ -221,7 +221,7 @@ func TestDeviceDetailEnrichment(t *testing.T) {
 	}
 	// The locate read-back rides the same response: without it the
 	// locate switch's state topic is written by nobody and the entity
-	// sits at "unknown" forever (F11).
+	// sits at "unknown" forever.
 	if !devices[0].Locating {
 		t.Error("Locating = false, want the read-back from /stat/device")
 	}

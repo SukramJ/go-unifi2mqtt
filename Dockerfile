@@ -6,7 +6,7 @@
 # Go's net package — that means the runtime image can be distroless,
 # carrying no shell, no package manager and no userland to attack.
 #
-# Unlike go-mtec2mqtt there is no operator-editable catalog file: the
+# There is no operator-editable catalog file: the
 # UniFi entity model is derived from the controller's API responses at
 # runtime, so the image only carries the binary plus the annotated
 # config-template.yaml for reference. The optional web UI's static

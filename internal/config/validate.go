@@ -128,7 +128,7 @@ func (c *Config) validate(o options) error {
 		if len(c.Clients.SSIDs) > 0 {
 			errs = append(errs,
 				"CLIENTS.SSIDS needs CLASSIC_ENABLE: the Integration API does not report a client's SSID, "+
-					"so the filter would match nothing and publish every client instead")
+					"so the filter would drop every client")
 		}
 		if c.Clients.Enable && c.Clients.SignalSensor {
 			errs = append(errs,

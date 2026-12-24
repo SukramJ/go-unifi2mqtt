@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// Builder-output dump (ADR 0070 phase 9, step 2).
+// Builder-output dump.
 //
 // The golden files are written by the very builders they guard, so
 // diffing two checkouts' *fixtures* proves only that the regeneration
@@ -27,9 +27,7 @@ import (
 //	    -dump-surface-dir /tmp/before
 //
 // It is a no-op — and reports itself skipped — when the flag is unset,
-// so it costs a normal run nothing. Step 4's byte-equality proof uses
-// the same harness against the library-rendered output, which is why
-// it is committed rather than thrown away.
+// so it costs a normal run nothing.
 var dumpSurfaceDir = flag.String("dump-surface-dir", "",
 	"write each scenario's canonical builder output to this directory and skip every assertion")
 

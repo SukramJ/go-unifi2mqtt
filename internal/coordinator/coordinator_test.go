@@ -648,9 +648,8 @@ func TestDeviceStatsSkipsOfflineDevices(t *testing.T) {
 		t.Fatalf("refreshDeviceStats: %v", err)
 	}
 
-	// Two of the three sample devices are online. An offline device
-	// answers with an empty sample, so calling it is pure overhead —
-	// and publishing zeros would draw a CPU drop to 0 in Home Assistant
+	// Two of the three sample devices are online. Statistics mean
+	// nothing for a device that is offline, and publishing zeros would draw a CPU drop to 0 in Home Assistant
 	// rather than a gap.
 	if got, want := h.src.callCount("DeviceStats"), 2; got != want {
 		t.Errorf("made %d statistics calls, want %d (offline devices skipped)", got, want)
@@ -1072,7 +1071,7 @@ func TestRunPrimesStaticBeforePolling(t *testing.T) {
 
 // Regression: the MQTT lifecycle calls its connect hook from inside
 // Start(), so a hook that publishes runs before any code written after
-// Start() does. Wiring the publisher afterwards used to panic here and
+// Start() does. Wiring the publisher afterwards must not panic here and
 // take the whole daemon down on the first successful broker connect.
 func TestOnConnectWithoutPublisherDoesNotPanic(t *testing.T) {
 	t.Parallel()

@@ -30,7 +30,7 @@
 # BUILD_FROM (the per-arch HA base image) is consumed by the runtime stage's
 # `FROM ${BUILD_FROM}`. An ARG used in a FROM must be declared *before the first
 # FROM* to be a global build arg; declaring it only next to the runtime FROM
-# leaves it blank. The Supervisor (and addon-image.yml) supply it per arch.
+# leaves it blank. addon-image.yml supplies it per arch.
 ARG BUILD_FROM
 
 # ---------- Stage 1: build the Go binary ----------
