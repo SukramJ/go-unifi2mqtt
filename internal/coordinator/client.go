@@ -196,13 +196,17 @@ func (c *Coordinator) publishClient(ctx context.Context, cl *model.Client, home 
 		return err
 	}
 
-	if c.controlOptions().ClientBlock {
+	// The flag comes with the classic client list. While that read fails
+	// the last known state stays: `false` would be made up.
+	if c.controlOptions().ClientBlock && c.caps.Has(unifi.CapClientDetails) {
 		if err := c.pub.publish(ctx, c.topics.client(key, keyClientBlocked), cl.Blocked); err != nil {
 			return err
 		}
 	}
 
-	if c.clientSignalEnabled() && cl.Type == model.ClientWireless {
+	// Asked for rather than available: a signal nobody measures any more
+	// is cleared.
+	if c.cfg.Clients.SignalSensor && c.cfg.ClassicEnable && cl.Type == model.ClientWireless {
 		var signal any
 		if home && cl.SignalDBm != 0 {
 			signal = cl.SignalDBm
@@ -261,6 +265,9 @@ func (c *Coordinator) publishClientDiscovery(ctx context.Context, cl *model.Clie
 	if c.hass == nil {
 		return nil
 	}
+	c.mu.RLock()
+	epoch := c.clientsEpoch
+	c.mu.RUnlock()
 	entries, err := c.hass.Client(cl, hass.ClientOptions{Signal: c.clientSignalEnabled()})
 	if err != nil {
 		return err
@@ -282,7 +289,9 @@ func (c *Coordinator) publishClientDiscovery(ctx context.Context, cl *model.Clie
 		topics = append(topics, e.ConfigTopic)
 	}
 	c.announcedClients[cl.Key()] = topics
-	c.clientsDiscovered[cl.Key()] = true
+	if epoch == c.clientsEpoch {
+		c.clientsDiscovered[cl.Key()] = true
+	}
 	c.mu.Unlock()
 	return nil
 }
@@ -291,7 +300,7 @@ func (c *Coordinator) publishClientDiscovery(ctx context.Context, cl *model.Clie
 // announced: the operator asked for it and the classic layer can
 // actually supply the values.
 func (c *Coordinator) clientSignalEnabled() bool {
-	return c.cfg.Clients.SignalSensor && c.caps.Has(unifi.CapClientDetails)
+	return c.cfg.Clients.SignalSensor && c.offered(unifi.CapClientDetails)
 }
 
 // ClientTopic returns the state topic for one client value. Part of the

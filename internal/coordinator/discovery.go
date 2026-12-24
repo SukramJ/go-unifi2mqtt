@@ -6,7 +6,6 @@ package coordinator
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"time"
 
 	mqtt "sukramj.dev/go-mqtt"
@@ -165,7 +164,7 @@ func (c *Coordinator) watchHomeAssistant(ctx context.Context, sub Subscriber) er
 }
 
 // rediscoverLoop waits for Home Assistant birth messages and
-// re-announces every known device after the grace period.
+// re-announces every known entity after the grace period.
 func (c *Coordinator) rediscoverLoop(ctx context.Context) error {
 	grace := c.cfg.HASSBirthGracetimeDuration()
 
@@ -182,56 +181,22 @@ func (c *Coordinator) rediscoverLoop(ctx context.Context) error {
 			case <-time.After(grace):
 			}
 
-			// Drop the remembered payloads for the config topics so the
-			// republish is not suppressed by change detection: the
-			// payloads are identical, which is exactly the case change
-			// detection exists to skip.
-			c.forgetAnnounced()
-			if err := c.announceAll(ctx); err != nil {
-				c.log.Warn("coordinator.rediscover_failed", slog.String("err", err.Error()))
-			}
+			c.reannounce(ctx)
 		}
 	}
 }
 
-// forgetAnnounced drops the change-detection memory for every
-// discovery config topic.
-func (c *Coordinator) forgetAnnounced() {
-	c.mu.RLock()
-	macs := make([]model.MAC, 0, len(c.announced))
-	for mac := range c.announced {
-		macs = append(macs, mac)
+// reannounce sends every announced discovery config again, whoever
+// announced it: devices, clients, SSID switches and site health. The
+// last three are announced once, so nothing else would bring them back.
+func (c *Coordinator) reannounce(ctx context.Context) {
+	sent, err := c.pub.resendConfigs(ctx)
+	if err != nil {
+		c.log.Warn("coordinator.rediscover_failed",
+			slog.Int("sent", sent), slog.String("err", err.Error()))
+		return
 	}
-	c.mu.RUnlock()
-
-	for _, mac := range macs {
-		c.mu.RLock()
-		topics := slices.Clone(c.announced[mac])
-		c.mu.RUnlock()
-		for _, t := range topics {
-			c.pub.forget(t)
-		}
-	}
-}
-
-// announceAll republishes discovery for every device in the current
-// detail snapshot.
-func (c *Coordinator) announceAll(ctx context.Context) error {
-	c.mu.RLock()
-	devices := make([]*model.Device, 0, len(c.details))
-	for mac := range c.details {
-		d := c.details[mac]
-		devices = append(devices, &d)
-	}
-	c.mu.RUnlock()
-
-	for i := range devices {
-		if err := c.publishDiscovery(ctx, devices[i]); err != nil {
-			return err
-		}
-	}
-	c.log.Info("coordinator.discovery_announced", slog.Int("devices", len(devices)))
-	return nil
+	c.log.Info("coordinator.discovery_announced", slog.Int("entities", sent))
 }
 
 // controlOptions reports which control entities to announce.
@@ -239,7 +204,8 @@ func (c *Coordinator) announceAll(ctx context.Context) error {
 // Gated twice on purpose: on the operator having enabled the control,
 // and on the capability actually being available. A switch the daemon
 // cannot serve produces an entity that errors on click, which is worse
-// than not offering it (CONCEPT.md §3.3).
+// than not offering it (CONCEPT.md §3.3). One that worked stays through
+// an outage, see [Coordinator.offered].
 func (c *Coordinator) controlOptions() hass.ControlOptions {
 	if !c.cfg.Controls.Enable {
 		return hass.ControlOptions{}
@@ -250,11 +216,24 @@ func (c *Coordinator) controlOptions() hass.ControlOptions {
 		DeviceRestart:  ctl.DeviceRestart,
 		PortPowerCycle: ctl.PortPowerCycle,
 		GuestAuthorize: ctl.GuestAuthorize,
-		// Classic-only: the capability has to be live too.
-		DeviceLocate: ctl.DeviceLocate && c.caps.Has(unifi.CapDeviceLocate),
-		ClientBlock:  ctl.ClientBlock && c.caps.Has(unifi.CapClientBlock),
-		WLANEnable:   ctl.WLANEnable && c.caps.Has(unifi.CapWLANToggle),
+		// Classic-only: the capability has to be there too.
+		DeviceLocate: ctl.DeviceLocate && c.offered(unifi.CapDeviceLocate),
+		ClientBlock:  ctl.ClientBlock && c.offered(unifi.CapClientBlock),
+		WLANEnable:   ctl.WLANEnable && c.offered(unifi.CapWLANToggle),
 	}
+}
+
+// offered reports whether entities that need a capability belong in Home
+// Assistant: once it is or was available. An outage takes values and
+// commands away for a while; removing the entities with it would tear
+// them out of every automation that names them.
+func (c *Coordinator) offered(capability unifi.Capability) bool {
+	if c.caps.Has(capability) {
+		c.everLive.Store(capability, true)
+		return true
+	}
+	_, was := c.everLive.Load(capability)
+	return was
 }
 
 // DiscoveryConfig builds the hass configuration for this coordinator's

@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
+	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
 )
 
 // Value publication.
@@ -156,11 +157,14 @@ func (c *Coordinator) publishPort(ctx context.Context, mac model.MAC, p *model.P
 
 	// Wattage exists only with the classic layer, and only for ports
 	// actually delivering power: 0 W for the rest would look like a real
-	// reading (CONCEPT.md §2.2). No discovery config points at the topic.
-	if p.PoE.PowerW <= 0 {
-		return nil
+	// reading (CONCEPT.md §2.2). A port that stopped delivering loses its
+	// retained value, which would otherwise claim the old draw forever.
+	// No discovery config points at the topic.
+	var watts any
+	if p.PoE.PowerW > 0 {
+		watts = roundOne(p.PoE.PowerW)
 	}
-	return c.pub.publish(ctx, c.topics.port(mac, p.Idx, keyPortPoEPower), roundOne(p.PoE.PowerW))
+	return c.pub.publish(ctx, c.topics.port(mac, p.Idx, keyPortPoEPower), watts)
 }
 
 // publishLocate publishes the locate LED's read-back.
@@ -170,14 +174,15 @@ func (c *Coordinator) publishPort(ctx context.Context, mac model.MAC, p *model.P
 // classic layer model.Device.Locating is simply false and publishing it
 // would be inventing a reading. The same condition keeps the topic out
 // of an installation that has the capability but has not enabled the
-// control, where it would be a state topic no entity reads.
+// control, where it would be a state topic no entity reads. While the
+// read behind it fails the last known state stays.
 //
 // It belongs to the static loop rather than the device loop because
 // that is the loop that reads the value — the device list the fast loop
 // polls has no locate field at all. A press nudges the static loop for
 // the same reason.
 func (c *Coordinator) publishLocate(ctx context.Context, d *model.Device) error {
-	if !c.controlOptions().DeviceLocate {
+	if !c.controlOptions().DeviceLocate || !c.caps.Has(unifi.CapPortPower) {
 		return nil
 	}
 	return c.pub.publish(ctx, c.topics.device(d.MAC, keyLocate), d.Locating)

@@ -119,6 +119,11 @@ func LoadFile(path string, env Env, opts ...Option) (*Config, error) {
 	return cfg, nil
 }
 
+// portNotGiven marks MQTT_PORT while neither the file nor the
+// environment has set it. Not 0, which somebody can write and which has
+// to be refused.
+const portNotGiven = -1
+
 // Load parses YAML from r, overlays UNIFI_* environment variables and
 // validates the result.
 //
@@ -127,6 +132,7 @@ func LoadFile(path string, env Env, opts ...Option) (*Config, error) {
 // container deployments take.
 func Load(r io.Reader, env Env, opts ...Option) (*Config, error) {
 	cfg := defaults()
+	cfg.MQTTPort = portNotGiven
 
 	raw, err := io.ReadAll(r)
 	if err != nil {
@@ -152,10 +158,14 @@ func Load(r io.Reader, env Env, opts ...Option) (*Config, error) {
 	// publishes; stray spaces from YAML or an env var would never match.
 	cfg.HASSBirthTopic = strings.TrimSpace(cfg.HASSBirthTopic)
 
-	// The MQTT default port depends on a setting that may only be known
-	// after the overlay, so it cannot live in defaults().
-	if cfg.MQTTTLS && cfg.MQTTPort == DefaultMQTTPort {
-		cfg.MQTTPort = DefaultMQTTTLSPort
+	// The MQTT default port depends on a setting that is only known after
+	// the overlay. It fills in for a port nobody named; a named one is
+	// taken as it is, 1883 included.
+	if cfg.MQTTPort == portNotGiven {
+		cfg.MQTTPort = DefaultMQTTPort
+		if cfg.MQTTTLS {
+			cfg.MQTTPort = DefaultMQTTTLSPort
+		}
 	}
 
 	if err := cfg.validate(newOptions(opts)); err != nil {

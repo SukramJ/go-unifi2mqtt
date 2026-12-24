@@ -268,6 +268,10 @@ func (c *Config) Warnings() []string {
 	if c.MQTTTLSCA != "" && !c.MQTTTLS {
 		w = append(w, "MQTT_TLS_CA has no effect while MQTT_TLS is false")
 	}
+	if c.MQTTTLS && c.MQTTPort == DefaultMQTTPort {
+		w = append(w, "MQTT_TLS is on and MQTT_PORT is 1883, usually the broker's port without TLS. "+
+			"If the connection fails, remove MQTT_PORT (8883 is then used) or set the broker's TLS port.")
+	}
 	if c.MQTTTLS && c.MQTTTLSInsecure {
 		w = append(w, "MQTT_TLS_INSECURE is on — the broker's certificate is not verified. "+
 			"Set MQTT_TLS_CA to the broker's CA to get verification back.")

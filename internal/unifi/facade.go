@@ -5,8 +5,11 @@ package unifi
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
@@ -17,7 +20,9 @@ import (
 //
 // The classic client is optional and may fail at runtime. When it does,
 // the affected capabilities are switched off and the official path
-// keeps running — degrading is the whole reason the split exists.
+// keeps running — degrading is the whole reason the split exists. What
+// was switched off is tried again after a pause that grows with every
+// failure, so it comes back on its own once the console answers.
 
 // Capability names one thing the daemon can do only with the classic
 // layer.
@@ -79,14 +84,70 @@ type Facade struct {
 	siteRef string
 	log     *slog.Logger
 
-	// mu guards degraded. The classic layer can fail at any time, and
+	// mu guards outages. The classic layer can fail at any time, and
 	// several poll loops read the capability set concurrently.
 	mu sync.RWMutex
-	// degraded records capabilities switched off after a failure, so a
-	// broken classic layer stops being retried on every single poll.
-	degraded map[Capability]bool
+	// outages records what is switched off after a failure, so a broken
+	// classic layer is not asked again on every single poll. The key
+	// [CapLogin] stands for all capabilities at once.
+	outages map[Capability]*outage
 	// observe hears every switch of a capability; nil hears nothing.
 	observe func(Capability, error)
+}
+
+// outage is one switched-off capability, or the login.
+type outage struct {
+	// failures and refusals count the failed tries so far, those the
+	// console refused apart from those it did not answer properly.
+	failures, refusals int
+	// cause is the last failure.
+	cause error
+	// until is when the next try is due.
+	until time.Time
+}
+
+// The pause before a switched-off capability is tried again doubles from
+// the first to the second value. A console restarting after an update is
+// back within minutes. A login it refused needs a person, and every
+// further one brings the account closer to being locked, so those tries
+// are few.
+const (
+	firstRetryPause = time.Minute
+	maxRetryPause   = 30 * time.Minute
+
+	firstRefusalPause = 15 * time.Minute
+	maxRefusalPause   = 6 * time.Hour
+)
+
+// fail records a failed try.
+func (o *outage) fail(err error) {
+	o.cause = err
+	if errors.Is(err, ErrLoginRefused) {
+		o.refusals++
+	} else {
+		o.failures++
+	}
+}
+
+// pause is the wait after the last failure: the console's own word when
+// that is longer.
+func (o *outage) pause() time.Duration {
+	if errors.Is(o.cause, ErrLoginRefused) {
+		return max(doubled(firstRefusalPause, maxRefusalPause, o.refusals), retryAfter(o.cause))
+	}
+	return doubled(firstRetryPause, maxRetryPause, o.failures)
+}
+
+// doubled is first, twice as long for every try after the first one, and
+// at most limit.
+func doubled(first, limit time.Duration, tries int) time.Duration {
+	pause := first
+	for range tries - 1 {
+		if pause *= 2; pause >= limit {
+			return limit
+		}
+	}
+	return pause
 }
 
 // CapLogin names the classic layer's login to [FacadeConfig.Observe]; it
@@ -106,9 +167,11 @@ type FacadeConfig struct {
 	Logger *slog.Logger
 	// Observe, when set, hears the classic layer's switches for the
 	// diagnostic reports: a capability degrading with the error that
-	// switched it off, one restored with nil, and the login at
-	// [Facade.StartClassic] as [CapLogin] with its outcome. It is called
-	// synchronously, outside the facade's lock.
+	// switched it off, one restored with nil, and the login as [CapLogin]
+	// with its outcome at [Facade.StartClassic], with the error when the
+	// console refuses it later on, and with nil when a try after that
+	// succeeds. Any other failed retry is not reported.
+	// It is called synchronously, outside the facade's lock.
 	Observe func(c Capability, err error)
 }
 
@@ -123,7 +186,7 @@ func NewFacade(cfg FacadeConfig) *Facade {
 		classic:     cfg.Classic,
 		siteRef:     cfg.SiteRef,
 		log:         log,
-		degraded:    make(map[Capability]bool),
+		outages:     make(map[Capability]*outage),
 		observe:     cfg.Observe,
 	}
 }
@@ -139,38 +202,152 @@ func (f *Facade) Has(c Capability) bool {
 	}
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return !f.degraded[c]
+	return f.outages[CapLogin] == nil && f.outages[c] == nil
 }
 
-// degrade switches a capability off after a failure and logs it once.
-func (f *Facade) degrade(c Capability, err error) {
-	if f.switchOff(c, err) && f.observe != nil {
-		f.observe(c, err)
+// ready reports whether a read may go to the classic layer now: the
+// capability is available, or a retry is due — of the login first, when
+// that is what is missing.
+func (f *Facade) ready(ctx context.Context, c Capability) bool {
+	if f.classic == nil {
+		return false
 	}
+	if down, due := f.claimRetry(CapLogin); down {
+		if !due {
+			return false
+		}
+		if err := f.classic.Login(ctx); err != nil {
+			f.record(ctx, CapLogin, err, true)
+			return false
+		}
+		f.restore(CapLogin)
+	}
+	down, due := f.claimRetry(c)
+	return !down || due
 }
 
-// switchOff switches a capability off and logs it the first time; it
-// reports whether the capability was on.
-func (f *Facade) switchOff(c Capability, err error) bool {
+// claimRetry reports whether something is switched off and whether its
+// next try is due. A due try belongs to the caller that is told so: the
+// time of the next one moves on right here, so poll loops arriving
+// together make one request and not one each.
+func (f *Facade) claimRetry(c Capability) (down, due bool) {
 	f.mu.Lock()
-	already := f.degraded[c]
-	f.degraded[c] = true
+	defer f.mu.Unlock()
+	o := f.outages[c]
+	if o == nil {
+		return false, false
+	}
+	now := time.Now()
+	if now.Before(o.until) {
+		return true, false
+	}
+	o.until = now.Add(o.pause())
+	return true, true
+}
+
+// failed records a failed classic call of capability c and reports
+// whether c was on until now.
+//
+// A call that failed because its new login was refused says nothing about
+// c: it is the login that is out, for all capabilities at once. Calls
+// under way together all come back with that one refusal, so only the
+// first of them counts.
+func (f *Facade) failed(ctx context.Context, c Capability, err error) bool {
+	if !errors.Is(err, ErrLoginRefused) {
+		return f.record(ctx, c, err, true)
+	}
+	return f.record(ctx, CapLogin, err, false)
+}
+
+// unavailable is the error for a call to a capability that is off: with
+// the reason, where one is known.
+func (f *Facade) unavailable(c Capability) error {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	for _, key := range []Capability{CapLogin, c} {
+		if o := f.outages[key]; o != nil {
+			return fmt.Errorf("%w: %w", ErrCapabilityUnavailable, o.cause)
+		}
+	}
+	return ErrCapabilityUnavailable
+}
+
+// command runs a write a person asked for. It never logs in on its own
+// account while the login is out; when it is the first to meet the
+// refusal, it says so for everybody.
+func (f *Facade) command(ctx context.Context, c Capability, call func() error) error {
+	if !f.Has(c) {
+		return f.unavailable(c)
+	}
+	err := call()
+	if errors.Is(err, ErrLoginRefused) {
+		f.failed(ctx, c, err)
+	}
+	return err
+}
+
+// record notes a failure. The first one switches the capability off and
+// is logged and observed, as is the first refusal of a login; other than
+// that, a failed retry only makes the pause longer, and a failure that was
+// no retry changes nothing. It reports
+// whether the capability was on until now.
+//
+// A call that ended because ctx did says nothing about the console and
+// changes nothing.
+func (f *Facade) record(ctx context.Context, c Capability, err error, retry bool) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	f.mu.Lock()
+	o := f.outages[c]
+	first := o == nil
+	if !first && !retry {
+		f.mu.Unlock()
+		return false
+	}
+	if first {
+		o = &outage{}
+		f.outages[c] = o
+	}
+	o.fail(err)
+	// Refused for the first time is news also when the login was out
+	// before: from a console that did not answer to one that wants a
+	// person.
+	news := first || errors.Is(err, ErrLoginRefused) && o.refusals == 1
+	pause := o.pause()
+	o.until = time.Now().Add(pause)
 	f.mu.Unlock()
 
-	if !already {
+	if !news {
+		f.log.Debug("unifi.capability_retry_failed",
+			slog.String("capability", string(c)),
+			slog.String("err", err.Error()),
+			slog.Duration("retry_in", pause))
+		return false
+	}
+	if c == CapLogin {
+		f.log.Warn("unifi.classic_login_failed",
+			slog.String("err", err.Error()),
+			slog.Duration("retry_in", pause),
+			slog.String("note", "site health, per-client SSID/signal and PoE wattage stay unavailable until the login works"))
+	} else {
 		f.log.Warn("unifi.capability_degraded",
 			slog.String("capability", string(c)),
 			slog.String("err", err.Error()),
+			slog.Duration("retry_in", pause),
 			slog.String("note", "the official API path continues unaffected"))
 	}
-	return !already
+	if f.observe != nil {
+		f.observe(c, err)
+	}
+	return first
 }
 
 // restore switches a capability back on after a success.
 func (f *Facade) restore(c Capability) {
 	f.mu.Lock()
-	was := f.degraded[c]
-	delete(f.degraded, c)
+	was := f.outages[c] != nil
+	delete(f.outages, c)
 	f.mu.Unlock()
 
 	if was {
@@ -237,7 +414,7 @@ func (f *Facade) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 	if err != nil {
 		return nil, err
 	}
-	if !f.Has(CapPortPower) {
+	if !f.ready(ctx, CapPortPower) {
 		return devices, nil
 	}
 
@@ -245,7 +422,7 @@ func (f *Facade) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 	if err != nil {
 		// A failing enrichment must not fail the poll: the devices are
 		// fine, they just have no wattage and no locate read-back.
-		f.degrade(CapPortPower, err)
+		f.failed(ctx, CapPortPower, err)
 		return devices, nil
 	}
 	f.restore(CapPortPower)
@@ -282,13 +459,13 @@ func (f *Facade) Clients(ctx context.Context, siteID string) ([]model.Client, er
 	if err != nil {
 		return nil, err
 	}
-	if !f.Has(CapClientDetails) {
+	if !f.ready(ctx, CapClientDetails) {
 		return clients, nil
 	}
 
 	details, err := f.classic.ClientDetails(ctx, f.siteRef)
 	if err != nil {
-		f.degrade(CapClientDetails, err)
+		f.failed(ctx, CapClientDetails, err)
 		return clients, nil
 	}
 	f.restore(CapClientDetails)
@@ -319,14 +496,18 @@ func (f *Facade) Clients(ctx context.Context, siteID string) ([]model.Client, er
 }
 
 // Health returns the site health aggregate, or
-// [ErrCapabilityUnavailable] without the classic layer.
+// [ErrCapabilityUnavailable] without the classic layer and while it is
+// switched off. The failure that switches it off is returned as it is.
 func (f *Facade) Health(ctx context.Context, _ string) (model.Health, error) {
-	if !f.Has(CapHealth) {
+	if !f.ready(ctx, CapHealth) {
 		return model.Health{}, ErrCapabilityUnavailable
 	}
 	h, err := f.classic.Health(ctx, f.siteRef)
 	if err != nil {
-		f.degrade(CapHealth, err)
+		if !f.failed(ctx, CapHealth, err) {
+			// Reported when it went off; a failed retry is no news.
+			return model.Health{}, fmt.Errorf("%w: %w", ErrCapabilityUnavailable, err)
+		}
 		return model.Health{}, err
 	}
 	f.restore(CapHealth)
@@ -335,53 +516,39 @@ func (f *Facade) Health(ctx context.Context, _ string) (model.Health, error) {
 
 // SetClientBlocked blocks or unblocks a client.
 func (f *Facade) SetClientBlocked(ctx context.Context, _ string, mac model.MAC, blocked bool) error {
-	if !f.Has(CapClientBlock) {
-		return ErrCapabilityUnavailable
-	}
-	return f.classic.SetClientBlocked(ctx, f.siteRef, mac, blocked)
+	return f.command(ctx, CapClientBlock, func() error {
+		return f.classic.SetClientBlocked(ctx, f.siteRef, mac, blocked)
+	})
 }
 
 // SetLocate turns a device's locate LED on or off.
 func (f *Facade) SetLocate(ctx context.Context, _ string, mac model.MAC, on bool) error {
-	if !f.Has(CapDeviceLocate) {
-		return ErrCapabilityUnavailable
-	}
-	return f.classic.SetLocate(ctx, f.siteRef, mac, on)
+	return f.command(ctx, CapDeviceLocate, func() error {
+		return f.classic.SetLocate(ctx, f.siteRef, mac, on)
+	})
 }
 
 // SetWLANEnabled enables or disables an SSID.
 func (f *Facade) SetWLANEnabled(ctx context.Context, _, wlanID string, enabled bool) error {
-	if !f.Has(CapWLANToggle) {
-		return ErrCapabilityUnavailable
-	}
-	return f.classic.SetWLANEnabled(ctx, f.siteRef, wlanID, enabled)
+	return f.command(ctx, CapWLANToggle, func() error {
+		return f.classic.SetWLANEnabled(ctx, f.siteRef, wlanID, enabled)
+	})
 }
 
 // StartClassic logs the classic client in and reports whether the layer
 // came up.
 //
-// A failure here is not fatal: it disables every classic capability and
-// lets the daemon run on the official surface alone. That is the
-// difference between "site health is missing" and "the bridge is down".
+// A failure here is not fatal: it takes every classic capability away
+// and lets the daemon run on the official surface alone, until one of
+// the reads tries the login again and succeeds. That is the difference
+// between "site health is missing" and "the bridge is down".
 func (f *Facade) StartClassic(ctx context.Context) bool {
 	if f.classic == nil {
 		return false
 	}
 	if err := f.classic.Login(ctx); err != nil {
-		f.log.Warn("unifi.classic_login_failed",
-			slog.String("err", err.Error()),
-			slog.String("note", "site health, per-client SSID/signal and PoE wattage stay unavailable"))
-		// One switch for the observer, not six: the login is the one
-		// cause of all of them.
-		for _, c := range []Capability{
-			CapHealth, CapClientDetails, CapPortPower,
-			CapClientBlock, CapDeviceLocate, CapWLANToggle,
-		} {
-			f.switchOff(c, err)
-		}
-		if f.observe != nil {
-			f.observe(CapLogin, err)
-		}
+		// One outage, not six: the login is the one cause of all of them.
+		f.record(ctx, CapLogin, err, true)
 		return false
 	}
 	f.log.Info("unifi.classic_enabled")

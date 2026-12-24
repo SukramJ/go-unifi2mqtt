@@ -504,7 +504,7 @@ func disconnect(c *coordinator.Coordinator, lc *mqtt.Lifecycle, logger *slog.Log
 
 // buildFacade assembles the console client. The classic layer is opt-in
 // and, when it fails to log in, degrades to "those capabilities are
-// unavailable" rather than stopping the daemon — that isolation is the
+// unavailable for now" rather than stopping the daemon — that isolation is the
 // reason the split exists at all (CONCEPT.md §2.3).
 func buildFacade(
 	ctx context.Context,

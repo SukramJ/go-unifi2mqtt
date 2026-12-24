@@ -124,6 +124,7 @@ func entities(infos []hass.EntityInfo) []diagreport.Entity {
 var knownFeatures = map[string]string{
 	"switching":   "ports (link, speed, PoE)",
 	"accessPoint": "radios (channel, TX retries)",
+	"gateway":     "device type gateway",
 }
 
 // deviceCapabilities are one device's capabilities.

@@ -5,8 +5,10 @@ package config_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -165,6 +167,95 @@ func TestRunScriptPassesEveryOption(t *testing.T) {
 		if _, ok := cfg.Options[k]; !ok {
 			t.Errorf("run.sh reads %q, which is not an add-on option", k)
 		}
+	}
+}
+
+// The form always sends a port, so an untouched 1883 and a typed one look
+// the same to the entrypoint. With mqtt_tls on, it therefore leaves 1883
+// to the program, which picks 8883 — as the option's description says. A
+// port the Home Assistant service announces as its TLS port is a
+// statement and goes through as it is.
+func TestRunScriptPicksThePort(t *testing.T) {
+	t.Parallel()
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	const stub = `
+bashio::config() { local v="opt_${1%% *}"; printf '%s' "${!v}"; }
+bashio::config.has_value() { local v="opt_$1"; [ -n "${!v}" ]; }
+bashio::services.available() { [ -n "$svc_host" ]; }
+bashio::services() { local v="svc_$2"; printf '%s' "${!v}"; }
+bashio::var.true() { [ "$1" = "true" ]; }
+bashio::log.info() { :; }
+bashio::log.warning() { :; }
+exec() { printf 'port=%s tls=%s\n' "${UNIFI_MQTT_PORT-unset}" "$UNIFI_MQTT_TLS"; exit 0; }
+. ../../script/run.sh
+`
+	tests := []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"plain", []string{"opt_mqtt_server=b", "opt_mqtt_port=1883", "opt_mqtt_tls=false"}, "port=1883 tls=false"},
+		{"tls with the form's default", []string{"opt_mqtt_server=b", "opt_mqtt_port=1883", "opt_mqtt_tls=true"}, "port=unset tls=true"},
+		{"tls with a port", []string{"opt_mqtt_server=b", "opt_mqtt_port=8884", "opt_mqtt_tls=true"}, "port=8884 tls=true"},
+		{"service", []string{"svc_host=s", "svc_port=1883", "svc_ssl=false", "opt_mqtt_tls=false"}, "port=1883 tls=false"},
+		{"service, tls switched on by hand", []string{"svc_host=s", "svc_port=1883", "svc_ssl=false", "opt_mqtt_tls=true"}, "port=unset tls=true"},
+		{"service speaking tls on 1883", []string{"svc_host=s", "svc_port=1883", "svc_ssl=true", "opt_mqtt_tls=false"}, "port=1883 tls=true"},
+		{"fallback with tls", []string{"opt_mqtt_tls=true"}, "port=unset tls=true"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), bash, "-c", stub)
+			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("run.sh: %v\n%s", err, out)
+			}
+			if got := strings.TrimSpace(string(out)); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Whatever git keeps out because it holds credentials must stay out of
+// the image build as well: `COPY . .` puts everything else into a layer of
+// the builder stage, and builder layers end up in caches and registries.
+func TestDockerignoreCoversTheCredentialFiles(t *testing.T) {
+	t.Parallel()
+
+	lines := func(path string) []string {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(string(raw), "\n")
+	}
+	ignored := lines("../../.dockerignore")
+	checked := 0
+	for _, pattern := range lines("../../.gitignore") {
+		if strings.HasPrefix(pattern, "#") ||
+			!strings.Contains(pattern, "cred") && !strings.HasPrefix(pattern, ".env") && pattern != "/config.yaml" {
+			continue
+		}
+		checked++
+		// Docker matches from the root of the context, git at any depth
+		// unless the pattern starts with a slash.
+		want := "**/" + pattern
+		if rooted, ok := strings.CutPrefix(pattern, "/"); ok {
+			want = rooted
+		}
+		if !slices.Contains(ignored, want) {
+			t.Errorf(".gitignore has %q, .dockerignore lacks %q", pattern, want)
+		}
+	}
+	if checked < 6 {
+		t.Errorf("only %d credential patterns found in .gitignore, want at least 6", checked)
 	}
 }
 

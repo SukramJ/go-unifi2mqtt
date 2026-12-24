@@ -97,15 +97,9 @@ func (c *Client) ClientDetails(ctx context.Context, siteRef string) (map[model.M
 		if s.VLAN != nil {
 			cl.VLAN = *s.VLAN
 		}
-		// `signal` is dBm. `rssi` stands in where `signal` is missing;
-		// its scale is not verified, and recorded responses carry it as a
-		// positive number, which is not dBm.
-		switch {
-		case s.Signal != nil:
-			cl.SignalDBm = *s.Signal
-		case s.RSSI != nil:
-			cl.SignalDBm = *s.RSSI
-		}
+		// `signal` is dBm. The `rssi` beside it is not and is left alone:
+		// recorded responses carry 40 for a client whose signal is -55.
+		cl.SignalDBm = deref(s.Signal)
 		if s.LastSeen != nil {
 			cl.LastSeen = time.Unix(*s.LastSeen, 0).UTC()
 		}

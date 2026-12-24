@@ -5,11 +5,15 @@ package classic_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -202,24 +206,41 @@ func TestLoginRejectedIsReportedClearly(t *testing.T) {
 	}
 }
 
-// 2FA cannot be satisfied non-interactively, so it must be reported
-// once with a clear message rather than retried forever.
+// 2FA cannot be satisfied non-interactively, so it must be reported as
+// what it is, and without trying the other layout. The self-hosted
+// controller names it in the body; UniFi OS answers with a status of its
+// own.
 func TestTwoFactorIsReportedNotRetried(t *testing.T) {
 	t.Parallel()
 
-	var attempts atomic.Int32
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		attempts.Add(1)
-		_, _ = io.WriteString(w, `{"meta":{"rc":"error","msg":"api.err.Ubic2faTokenRequired"}}`)
-	}))
-	t.Cleanup(ts.Close)
-
-	err := newClient(t, ts.URL).Login(t.Context())
-	if !errors.Is(err, classic.ErrTwoFactorRequired) {
-		t.Fatalf("error = %v, want ErrTwoFactorRequired", err)
+	tests := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"self-hosted controller", http.StatusOK, `{"meta":{"rc":"error","msg":"api.err.Ubic2faTokenRequired"}}`},
+		{"UniFi OS", 499, `{"code":"MFA_AUTH_REQUIRED"}`},
 	}
-	if got := attempts.Load(); got != 1 {
-		t.Errorf("made %d attempts on a 2FA challenge, want 1", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var attempts atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				attempts.Add(1)
+				w.WriteHeader(tt.status)
+				_, _ = io.WriteString(w, tt.body)
+			}))
+			t.Cleanup(ts.Close)
+
+			err := newClient(t, ts.URL).Login(t.Context())
+			if !errors.Is(err, classic.ErrTwoFactorRequired) {
+				t.Fatalf("error = %v, want ErrTwoFactorRequired", err)
+			}
+			if got := attempts.Load(); got != 1 {
+				t.Errorf("made %d attempts on a 2FA challenge, want 1", got)
+			}
+		})
 	}
 }
 
@@ -274,6 +295,128 @@ func TestCSRFTokenIsSentBack(t *testing.T) {
 	}
 }
 
+// jwt is a session cookie in the shape UniFi OS uses, with the given
+// payload.
+func jwt(payload string) string {
+	part := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	return part(`{"alg":"HS256"}`) + "." + part(payload) + "." + part("signature")
+}
+
+// Where a console does not send the CSRF token as a header, it is inside
+// the session cookie: the csrfToken claim of its payload. What goes back
+// is that claim, and always the one that belongs to the current session.
+func TestCSRFTokenSources(t *testing.T) {
+	t.Parallel()
+
+	// A step is one response of the console: the login first, then the
+	// commands. The token the console expects is the one the previous
+	// steps handed out.
+	type step struct {
+		cookie string
+		header map[string]string
+		status int
+		want   string
+	}
+	tests := []struct {
+		name  string
+		login []step
+		cmds  []step
+	}{
+		{
+			name:  "claim of the session cookie",
+			login: []step{{cookie: jwt(`{"userId":"u","csrfToken":"claim-1"}`)}},
+			cmds:  []step{{want: "claim-1"}},
+		},
+		{
+			name: "the header wins over the claim",
+			login: []step{{
+				cookie: jwt(`{"csrfToken":"claim-1"}`),
+				header: map[string]string{"X-CSRF-Token": "header-1"},
+			}},
+			cmds: []step{{want: "header-1"}},
+		},
+		{
+			name:  "a cookie without the claim is not sent as a token",
+			login: []step{{cookie: "opaque-session"}},
+			cmds:  []step{{want: ""}},
+		},
+		{
+			name:  "a replaced token is used from the next request on",
+			login: []step{{header: map[string]string{"X-CSRF-Token": "header-1"}}},
+			cmds: []step{
+				{want: "header-1", header: map[string]string{"X-Updated-CSRF-Token": "header-2"}},
+				{want: "header-2"},
+			},
+		},
+		{
+			name: "a new session brings its own token",
+			login: []step{
+				{cookie: jwt(`{"csrfToken":"claim-1"}`)},
+				{cookie: jwt(`{"csrfToken":"claim-2"}`)},
+			},
+			cmds: []step{
+				{want: "claim-1", status: http.StatusUnauthorized},
+				{want: "claim-2"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var mu sync.Mutex
+			var sent []string
+			login, cmds := tt.login, tt.cmds
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				queue := &cmds
+				if r.URL.Path == "/api/auth/login" {
+					queue = &login
+				} else {
+					sent = append(sent, r.Header.Get("X-CSRF-Token"))
+				}
+				if len(*queue) == 0 {
+					t.Errorf("unexpected request %s", r.URL.Path)
+					return
+				}
+				s := (*queue)[0]
+				*queue = (*queue)[1:]
+				if s.cookie != "" {
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: s.cookie, Path: "/"})
+				}
+				for k, v := range s.header {
+					w.Header().Set(k, v)
+				}
+				if s.status != 0 {
+					w.WriteHeader(s.status)
+				}
+				_, _ = io.WriteString(w, `{"meta":{"rc":"ok"},"data":[]}`)
+			}))
+			t.Cleanup(ts.Close)
+
+			c := newClient(t, ts.URL)
+			mac := model.MustParseMAC("00:00:5e:00:53:10")
+			var want []string
+			for _, s := range tt.cmds {
+				want = append(want, s.want)
+				if s.status != 0 {
+					continue // answered inside the same call, by the retry
+				}
+				if err := c.SetClientBlocked(t.Context(), siteRef, mac, true); err != nil {
+					t.Fatalf("SetClientBlocked: %v", err)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !slices.Equal(sent, want) {
+				t.Errorf("CSRF tokens sent = %q, want %q", sent, want)
+			}
+		})
+	}
+}
+
 func TestHealthDecoding(t *testing.T) {
 	t.Parallel()
 
@@ -324,7 +467,7 @@ func TestClientDetailsDecoding(t *testing.T) {
 	srv := &unifiOS{body: `{"meta":{"rc":"ok"},"data":[
 		{"mac":"00:00:5e:00:53:10","_id":"abc","hostname":"phone","essid":"HomeNet",
 		 "signal":-52,"is_wired":false,"blocked":false,"last_seen":1786000000,"vlan":20,"network":"IoT"},
-		{"mac":"00:00:5e:00:53:11","_id":"def","hostname":"nas","rssi":-40,"blocked":true},
+		{"mac":"00:00:5e:00:53:11","_id":"def","hostname":"nas","rssi":40,"blocked":true},
 		{"mac":"not-a-mac","_id":"ghi"}
 	]}`}
 	ts := httptest.NewServer(srv.handler(t))
@@ -349,11 +492,11 @@ func TestClientDetailsDecoding(t *testing.T) {
 		t.Error("phone LastSeen was not decoded")
 	}
 
-	// Without `signal` the value of `rssi` is taken over as it is; the
-	// scale of that field is not verified, and -40 is an invented value.
+	// `rssi` is a positive number and no dBm value: a client reported
+	// without `signal` has no signal strength.
 	nas := details[model.MustParseMAC("00:00:5e:00:53:11")]
-	if nas.SignalDBm != -40 {
-		t.Errorf("nas SignalDBm = %d, want -40 from the rssi field", nas.SignalDBm)
+	if nas.SignalDBm != 0 {
+		t.Errorf("nas SignalDBm = %d, want none: the rssi field is not dBm", nas.SignalDBm)
 	}
 	if !nas.Blocked {
 		t.Error("nas Blocked = false, want true")
@@ -524,6 +667,86 @@ func TestForbiddenIsTreatedAsBadCredentials(t *testing.T) {
 	}
 	if got := attempts.Load(); got != 1 {
 		t.Errorf("made %d attempts, want 1 — a rejected password must not retry the other layout", got)
+	}
+}
+
+// Polls and commands share one session. When it ends while several of
+// them are under way, they share the one new login as well, whether it
+// succeeds or is refused: each refused one brings the account closer to
+// being locked.
+func TestConcurrentRequestsShareOneLogin(t *testing.T) {
+	t.Parallel()
+
+	const callers = 6
+	for name, accepted := range map[string]bool{"accepted": true, "refused": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			var logins atomic.Int32
+			var ended, inFlight sync.WaitGroup
+			inFlight.Add(callers)
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				cookie, _ := r.Cookie("TOKEN")
+				switch {
+				case r.URL.Path == "/api/auth/login":
+					n := logins.Add(1)
+					if n > 1 && !accepted {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: fmt.Sprintf("session-%d", n), Path: "/"})
+				case cookie != nil && cookie.Value == "session-1":
+					// The first session is over, and every caller hears it
+					// only once all of them have asked.
+					inFlight.Done()
+					inFlight.Wait()
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				_, _ = io.WriteString(w, `{"meta":{"rc":"ok"},"data":[]}`)
+			}))
+			t.Cleanup(ts.Close)
+
+			c := newClient(t, ts.URL)
+			if err := c.Login(t.Context()); err != nil {
+				t.Fatalf("Login: %v", err)
+			}
+			for range callers {
+				ended.Go(func() {
+					_, err := c.Health(t.Context(), siteRef)
+					if accepted && err != nil {
+						t.Errorf("Health: %v", err)
+					}
+					if !accepted && !errors.Is(err, classic.ErrLoginRejected) {
+						t.Errorf("Health: %v, want ErrLoginRejected", err)
+					}
+				})
+			}
+			ended.Wait()
+			if got := logins.Load(); got != 2 {
+				t.Errorf("%d login requests, want 2: the first, and one for all %d callers", got, callers)
+			}
+		})
+	}
+}
+
+// The self-hosted controller refuses a password with 400 and names it in
+// the body.
+func TestStandaloneRefusalIsARefusal(t *testing.T) {
+	t.Parallel()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/login" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"meta":{"rc":"error","msg":"api.err.Invalid"},"data":[]}`)
+	}))
+	t.Cleanup(ts.Close)
+
+	if err := newClient(t, ts.URL).Login(t.Context()); !errors.Is(err, classic.ErrLoginRejected) {
+		t.Errorf("error = %v, want ErrLoginRejected", err)
 	}
 }
 

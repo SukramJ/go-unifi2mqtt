@@ -229,7 +229,9 @@ newest 20 reports per kind are kept in `/data/diagreports`.
 
 **`401` on every request** — the API key is wrong or belongs to a
 different console. Regenerate it under Settings → Control Plane →
-Integrations.
+Integrations. At startup the add-on stops with this error. If the console
+refuses the key later on, the add-on keeps running, the entities become
+unavailable, and it tries again at least every 15 minutes.
 
 **`404` on `/proxy/network/integration/v1/…`** — the console's
 UniFi Network has no Integration API, or `unifi_host` is no UniFi console.
@@ -239,7 +241,11 @@ Update to Network 10.5 or newer.
 answers a rejected login with HTTP 403. Check that the account is a
 **local** admin rather than a Ubiquiti SSO login, and that 2FA is off.
 The add-on keeps running without it; only the classic-only features stay
-unavailable.
+unavailable. While the console does not answer, it tries the login again
+after a minute, later every 30 minutes. A login the console refuses is
+repeated after 15 minutes at the earliest and later every 6 hours, because
+UniFi OS locks an account after too many failed logins. After you corrected
+the account, restart the add-on to log in at once.
 
 **TLS errors** — leave `unifi_verify_tls` off for a console reached by
 IP; it presents a self-signed certificate.

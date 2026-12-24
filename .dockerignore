@@ -7,6 +7,16 @@
 bin/
 coverage.out
 *.out
+
+# Credentials: whatever .gitignore keeps out for that reason. `COPY . .`
+# would put them into a layer of the builder stage.
+config.yaml
+**/*_cred
+**/*_cred.*
+**/*.cred
+**/.env
+**/.env.local
+
 *.test
 README.md
 Makefile

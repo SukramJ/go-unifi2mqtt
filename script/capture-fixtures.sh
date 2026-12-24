@@ -14,10 +14,11 @@
 # Identifying values are redacted on the way out — MAC addresses, IP
 # addresses, names (SSIDs included), serial numbers and UUIDs are
 # replaced with synthetic values, addresses with ones from the
-# documentation ranges (RFC 5737 / RFC 7042). The mapping is consistent
-# within a run, so a device's uplinkDeviceId still points at the right
-# device. Only three documentation subnets exist: with more than three
-# subnets on the console, several of them share one.
+# documentation ranges (RFC 5737 / RFC 3849 / RFC 7042). The mapping is
+# consistent within a run, so a device's uplinkDeviceId still points at
+# the right device. Those ranges hold three subnets and 255 MACs; what is
+# beyond that comes from the benchmarking range 198.18.0.0/15 (RFC 2544)
+# and from locally administered MACs, so nothing ever shares an address.
 #
 # Read the output before committing it: a field this script does not know
 # passes through unchanged. The per-network detail responses, which carry
@@ -166,15 +167,20 @@ raw_dir, out_dir = sys.argv[1], sys.argv[2]
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
-# Documentation ranges: RFC 7042 for MACs, RFC 5737 for IPv4.
-macs, uuids, names, ssids = {}, {}, {}, {}
+macs, uuids, names, ssids, addrs6 = {}, {}, {}, {}, {}
 # Subnets are remapped as whole blocks so host addresses inside them
 # keep their relative position — that is what preserves containment.
 subnets = {}
 
 def mac(v):
     if v not in macs:
-        macs[v] = "00:00:5E:00:53:%02X" % (len(macs) + 1)
+        # RFC 7042 sets 256 addresses aside for documentation; after them
+        # come locally administered ones, which no vendor assigns.
+        n = len(macs) + 1
+        if n < 256:
+            macs[v] = "00:00:5E:00:53:%02X" % n
+        else:
+            macs[v] = "02:00:00:%02X:%02X:%02X" % (n >> 16, n >> 8 & 0xFF, n & 0xFF)
     return macs[v]
 
 def uuid(v):
@@ -191,7 +197,11 @@ def name(v, table, prefix):
         table[v] = f"{prefix}-{len(table) + 1}"
     return table[v]
 
-DOC_NETS = ["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"]
+# The three documentation networks of RFC 5737, then the 512 networks of
+# the benchmarking range of RFC 2544, which is not routed either.
+FREE_NETS = ["192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24"] + [
+    str(n) for n in ipaddress.ip_network("198.18.0.0/15").subnets(new_prefix=24)
+]
 
 def ip(v):
     try:
@@ -199,12 +209,14 @@ def ip(v):
     except ValueError:
         return v
     if addr.version != 4:
-        return "2001:db8::1"
-    # Map each /24 the console uses onto a documentation /24, keeping
+        return addrs6.setdefault(v, f"2001:db8::{len(addrs6) + 1:x}")
+    # Map each /24 the console uses onto a free /24, keeping
     # the host octet so a client stays inside its own network.
     net = str(ipaddress.ip_network(f"{v}/24", strict=False))
     if net not in subnets:
-        subnets[net] = DOC_NETS[len(subnets) % len(DOC_NETS)]
+        if len(subnets) == len(FREE_NETS):
+            sys.exit(f"more than {len(FREE_NETS)} subnets, cannot keep them apart")
+        subnets[net] = FREE_NETS[len(subnets)]
     base = ipaddress.ip_network(subnets[net])
     return str(base.network_address + int(addr) % 256)
 

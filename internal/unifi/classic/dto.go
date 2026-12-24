@@ -96,7 +96,6 @@ type sta struct {
 
 	ESSID    string `json:"essid"`
 	Signal   *int   `json:"signal"`
-	RSSI     *int   `json:"rssi"`
 	IsWired  *bool  `json:"is_wired"`
 	IsGuest  *bool  `json:"is_guest"`
 	Blocked  *bool  `json:"blocked"`

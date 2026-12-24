@@ -12,11 +12,17 @@ import (
 // Sentinel errors callers match with errors.Is.
 var (
 	// ErrUnauthorized reports a rejected API key or an expired classic
-	// session. On the Integration API it is terminal — the key is wrong
-	// and retrying cannot help, so the coordinator's loop returns it and
-	// the daemon ends rather than hammering the console (CONCEPT.md
-	// §8.4).
+	// session. On the Integration API it means the key is wrong: the
+	// daemon ends with it at startup, and later on asks less and less
+	// often instead of hammering the console (CONCEPT.md §8.4).
 	ErrUnauthorized = errors.New("unifi: unauthorized")
+
+	// ErrLoginRefused reports a classic login the console answered with a
+	// no: the credentials, a second factor, or too many attempts. The
+	// classic client wraps it around its own error; [Facade] waits much
+	// longer after it than after a console that did not answer, because
+	// failed logins add up to a locked account.
+	ErrLoginRefused = errors.New("the console refused the login")
 
 	// ErrForbidden reports an authenticated caller lacking permission,
 	// which usually means the API key was created by a read-only admin

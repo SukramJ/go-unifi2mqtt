@@ -56,11 +56,18 @@ elif bashio::services.available 'mqtt'; then
   # plaintext would only fail. It never switches an explicit mqtt_tls off.
   if bashio::var.true "$(bashio::services 'mqtt' 'ssl')"; then
     export UNIFI_MQTT_TLS="true"
+    mqtt_port_speaks_tls=1
   fi
 else
   bashio::log.warning "mqtt_server empty and no MQTT service offered; falling back to core-mosquitto:1883."
   export UNIFI_MQTT_SERVER="core-mosquitto"
   export UNIFI_MQTT_PORT="1883"
+fi
+# With TLS switched on by hand, 1883 is the form's default (or the plain
+# port of the borrowed broker) and not a choice: leave the port out, and
+# the daemon takes 8883.
+if [ "${UNIFI_MQTT_TLS}" = "true" ] && [ "${UNIFI_MQTT_PORT}" = "1883" ] && [ -z "${mqtt_port_speaks_tls:-}" ]; then
+  unset UNIFI_MQTT_PORT
 fi
 export UNIFI_MQTT_TOPIC="$(bashio::config 'mqtt_topic')"
 export UNIFI_MQTT_CLIENT_ID="$(bashio::config 'mqtt_client_id')"
@@ -134,7 +141,7 @@ export UNIFI_DEBUG="$(bashio::config 'debug')"
 export UNIFI_WEB_ENABLE="$(bashio::config 'web_enable')"
 export UNIFI_WEB_BIND="0.0.0.0:8080"
 
-bashio::log.info "Configuration prepared; UniFi: ${UNIFI_HOST}:${UNIFI_PORT}, MQTT: ${UNIFI_MQTT_SERVER}:${UNIFI_MQTT_PORT} (TLS: ${UNIFI_MQTT_TLS})"
+bashio::log.info "Configuration prepared; UniFi: ${UNIFI_HOST}:${UNIFI_PORT}, MQTT: ${UNIFI_MQTT_SERVER}:${UNIFI_MQTT_PORT:-8883} (TLS: ${UNIFI_MQTT_TLS})"
 bashio::log.info "Web UI bound to ${UNIFI_WEB_BIND} (served via Ingress)."
 
 # Hand off to the daemon (becomes PID 1).
