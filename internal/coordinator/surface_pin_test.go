@@ -520,7 +520,7 @@ func surfaceGoldenPath(name string) string {
 //
 // The failure is the point: the digest map is not written, so a human
 // has to paste the new literals in, in the same commit, whose message
-// has to name the finding that moved the bytes.
+// has to say what moved the bytes.
 func regenerateSurfaceGoldens(t *testing.T) {
 	t.Helper()
 	var b strings.Builder

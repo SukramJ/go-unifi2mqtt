@@ -17,7 +17,7 @@ import (
 // version that named an entity differently, by a run with a different
 // filter set, or by a device removed while the daemon was stopped.
 // Those configs are retained, so Home Assistant recreates the entity on
-// every start and it sits there unavailable forever, with nothing in
+// every start and it stays there, updated by nobody, with nothing in
 // any log to say why.
 //
 // The reconcile reads what is actually retained under the discovery
@@ -180,7 +180,7 @@ type Claims struct {
 // unclaimed are the configs that carry this daemon's shape, were not
 // published by this process, and whose class *has* reported: a leftover
 // from an earlier run whose catalogue differed, or a sibling console's
-// live entity. The two are indistinguishable — that is the finding — so
+// live entity. The two are indistinguishable, so
 // neither is touched and the caller reports them, with the advice that
 // an operator who runs no second console can clear them by hand.
 //

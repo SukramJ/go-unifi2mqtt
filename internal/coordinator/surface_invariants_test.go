@@ -757,7 +757,7 @@ func TestAdvertisedStateTopicsArePublished(t *testing.T) {
 
 // TestKnownUnpublishedTopicsAreStillAdvertised is the other half: an
 // entry in knownAdvertisedButUnpublished that stops being advertised —
-// because the finding was fixed, or because the entity was dropped —
+// because the topic is published now, or because the entity was dropped —
 // must be deleted from the list rather than left behind to mask a
 // future one.
 func TestKnownUnpublishedTopicsAreStillAdvertised(t *testing.T) {

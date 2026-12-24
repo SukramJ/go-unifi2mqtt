@@ -249,7 +249,7 @@ integration is configured, and the log shows a successful broker
 connect. The entities' configs are retained on the broker, so they are
 there again after a Home Assistant restart.
 
-**An entity is stuck `unavailable` and nothing publishes to it** — it may
+**An entity is stuck and nothing publishes to it** — it may
 be a leftover discovery config from an earlier run. The add-on does
 **not** remove it: it cannot tell that config apart from a live entity of
 a second UniFi console bridged to the same broker, so it names it in the

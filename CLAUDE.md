@@ -328,7 +328,7 @@ doubling.
 
 ---
 
-## Two Rules That Are Easy To Break
+## Rules That Are Easy To Break
 
 - **List endpoints are not detail endpoints.** `GET /networks` omits the
   subnets and `GET /devices` omits `uplink`/`interfaces`. Both fan out a
@@ -430,7 +430,7 @@ doubling.
 - **Never rebuild a topic in a second place.** `internal/hass` receives
   the topic layout through the `Topics` interface rather than
   reconstructing it from config. Two copies drifting apart produce
-  entities that stay "unavailable" forever with nothing visibly wrong in
+  entities that stay "unknown" or "unavailable" with nothing visibly wrong in
   either package.
 
 ## UniFi API Notes

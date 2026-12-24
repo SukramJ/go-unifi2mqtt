@@ -590,9 +590,10 @@ func (c *Coordinator) AnnounceOffline(ctx context.Context) {
 //
 // The loops are deliberately independent: a console that stops
 // answering the statistics endpoint must not stop device state from
-// being published. Only an unrecoverable condition — an invalid API key
-// — aborts, because retrying that forever would just hammer the console
-// while publishing nothing.
+// being published. Only an unrecoverable condition aborts — the console
+// refuses the credentials (401) or the permission (403), see [fatal] —
+// because retrying that forever would just hammer the console while
+// publishing nothing.
 func (c *Coordinator) Run(ctx context.Context) error {
 	c.primeStore()
 
@@ -934,7 +935,7 @@ func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bo
 			slog.String("mac", mac.Colon()), slog.Int("topics", len(dropped)))
 		// Removing the entities matters more than dropping the memory: a
 		// device that was decommissioned would otherwise leave a set of
-		// permanently unavailable entities in Home Assistant.
+		// entities in Home Assistant that nothing updates any more.
 		c.forgetDiscovery(ctx, mac)
 		c.mu.Lock()
 		delete(c.details, mac)

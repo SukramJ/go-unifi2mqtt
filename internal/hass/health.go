@@ -61,7 +61,7 @@ func healthSpecs() []spec {
 // Health returns the discovery entries for the site health aggregate.
 //
 // Only called when the classic layer is available: without it these
-// topics never receive a value, and the entities would sit unavailable
+// topics never receive a value, and the entities would sit at "unknown"
 // forever (CONCEPT.md §3.3).
 func (d *Discovery) Health() ([]Entry, error) {
 	// The site name is a property of the Discovery, not a parameter:

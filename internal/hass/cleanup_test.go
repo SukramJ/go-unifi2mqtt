@@ -381,8 +381,8 @@ func (nestedTopics) SmartHome() hatopic.SmartHome {
 // the shape half, and a shape half written as "does this payload's
 // availability topic sit under my root" would answer *true* for every
 // config of the nested instance — the outer root is a prefix of the
-// inner one. Exact equality is what keeps the shape half from being the
-// homeconnect predicate in a different package.
+// inner one. Exact equality is what keeps the shape half from claiming the
+// nested instance's configs.
 //
 // The second assertion is the point of the test: it demonstrates that
 // the prefix form would have accepted these very payloads, so a future

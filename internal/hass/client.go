@@ -31,7 +31,7 @@ type clientEntity struct {
 // Only entities backed by data the Integration API actually returns are
 // created. Signal strength and the blocked switch need the classic
 // layer; announcing them regardless would produce entities that stay
-// unavailable forever (CONCEPT.md §2.2).
+// at "unknown" forever (CONCEPT.md §2.2).
 func (d *Discovery) Client(cl *model.Client, opts ClientOptions) ([]Entry, error) {
 	key := cl.Key()
 	if key == "" {

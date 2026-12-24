@@ -32,7 +32,7 @@ import (
 // It is an interface rather than a second copy of the topic-building
 // logic: a discovery config names a topic the coordinator publishes to,
 // so two independent implementations drifting apart would produce
-// entities that stay "unavailable" forever, with nothing visibly wrong
+// entities that stay "unknown" or "unavailable", with nothing visibly wrong
 // in either package. The coordinator owns the layout and passes itself
 // in.
 type Topics interface {
@@ -463,7 +463,7 @@ func portSpecs(p *model.Port) []spec {
 	}
 	// A port without PoE hardware gets no PoE entity: the coordinator
 	// publishes no such topic, and an entity pointing at a topic that
-	// never receives a value shows as unavailable forever.
+	// never receives a value stays at "unknown" forever.
 	if p.PoE != nil {
 		out = append(out, spec{
 			platform: PlatformBinarySensor, key: prefix + "poe",

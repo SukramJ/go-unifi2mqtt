@@ -67,7 +67,7 @@ docker run -d --name unifi2mqtt \
   ghcr.io/sukramj/go-unifi2mqtt:latest
 ```
 
-Or mount a config file:
+Or mount a directory that holds `unifi2mqtt/config.yaml`:
 
 ```sh
 docker run -d --name unifi2mqtt \

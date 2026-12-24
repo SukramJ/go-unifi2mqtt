@@ -447,7 +447,6 @@ func TestEmptySecretStaysEmpty(t *testing.T) {
 // "unifi2mqtt-unifi", and MQTT requires a broker to disconnect the
 // session it already holds when a second client presents that session's
 // identifier (3.1.1 §3.1.4 / 5.0 §3.1.4). They evict each other in a
-// identifier (3.1.1 §3.1.3.2 / 5.0 §3.1.4). They evict each other in a
 // loop, each Lifecycle reconnecting into the other's session, both last
 // wills firing repeatedly, and nothing in either log saying why.
 //

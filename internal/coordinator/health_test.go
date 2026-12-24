@@ -127,7 +127,7 @@ func TestHealthWithoutClassicLayerIsQuiet(t *testing.T) {
 		t.Errorf("published %d health topics without the classic layer", len(got))
 	}
 	// No entities either: they would point at topics that never receive
-	// a value and sit unavailable forever.
+	// a value and sit at "unknown" forever.
 	if got := h.broker.topicsWithPrefix("homeassistant/sensor/unifi_site_"); len(got) != 0 {
 		t.Errorf("announced %d health entities without the classic layer", len(got))
 	}

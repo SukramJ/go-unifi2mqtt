@@ -67,8 +67,9 @@ FROM ${BUILD_FROM}
 COPY --from=builder /out/unifi2mqtt /usr/bin/unifi2mqtt
 
 # The daemon needs no writable working directory — every setting arrives
-# through UNIFI_* env from run.sh.
+# through UNIFI_* env from run.sh. /app holds the licence and the notices.
 WORKDIR /app
+COPY --from=builder /src/LICENSE /src/THIRD-PARTY-NOTICES.md /app/
 
 # Add-on entrypoint: reads /data/options.json and exec's the daemon.
 COPY script/run.sh /run.sh
@@ -77,8 +78,8 @@ RUN chmod +x /run.sh
 # Diagnostic web UI served through Ingress.
 EXPOSE 8080
 
-# Add-on image labels (BUILD_ARCH / BUILD_VERSION are injected by the
-# Supervisor build; defaults keep manual builds from failing).
+# Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
+# defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION=3.4.0
 LABEL \

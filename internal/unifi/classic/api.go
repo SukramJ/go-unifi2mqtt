@@ -97,8 +97,9 @@ func (c *Client) ClientDetails(ctx context.Context, siteRef string) (map[model.M
 		if s.VLAN != nil {
 			cl.VLAN = *s.VLAN
 		}
-		// Controllers report signal in one field or the other depending
-		// on version and radio; both are dBm.
+		// `signal` is dBm. `rssi` stands in where `signal` is missing;
+		// its scale is not verified, and recorded responses carry it as a
+		// positive number, which is not dBm.
 		switch {
 		case s.Signal != nil:
 			cl.SignalDBm = *s.Signal

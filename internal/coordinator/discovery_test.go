@@ -122,7 +122,7 @@ func TestDiscoveryDisabled(t *testing.T) {
 }
 
 // A decommissioned device must have its entities removed, or Home
-// Assistant keeps a set of permanently unavailable ones forever.
+// Assistant keeps a set of them that nothing updates any more.
 func TestRemovedDeviceClearsItsEntities(t *testing.T) {
 	t.Parallel()
 

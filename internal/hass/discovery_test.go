@@ -161,7 +161,7 @@ func TestDeviceEntities(t *testing.T) {
 
 	// A port without PoE hardware must get no PoE entity: the
 	// coordinator publishes no such topic, so the entity would sit
-	// unavailable forever.
+	// at "unknown" forever.
 	if _, ok := byTopic["homeassistant/binary_sensor/unifi_00005e005302/port_2_poe/config"]; ok {
 		t.Error("a non-PoE port got a PoE entity")
 	}
@@ -343,7 +343,7 @@ func TestIdentifiersAreStable(t *testing.T) {
 // default_entity_id is the only entity_id seed published. The older
 // object_id key is dropped unread by Home Assistant's discovery
 // schemas (extra=REMOVE_EXTRA; 0 of 32 MQTT platforms accept it as of
-// 2026.9), so publishing it would only mislead anyone reading a
+// 2026.12), so publishing it would only mislead anyone reading a
 // retained config.
 func TestEntityIDSeedIsPublished(t *testing.T) {
 	t.Parallel()

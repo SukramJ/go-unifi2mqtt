@@ -22,7 +22,7 @@ import (
 // earlier run: a version that named an entity differently, a filter
 // that used to match more clients, a device unplugged while the daemon
 // was stopped. Those configs are retained, so Home Assistant recreates
-// the entity on every start and it sits unavailable forever with
+// the entity on every start and it stays, updated by nobody, with
 // nothing to explain it.
 //
 // This sweep reads what is actually retained under the discovery prefix

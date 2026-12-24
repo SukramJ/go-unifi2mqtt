@@ -55,7 +55,7 @@ func (c *Coordinator) publishDiscovery(ctx context.Context, dev *model.Device) e
 
 	// Remember what this device announced, so entities that stop being
 	// generated — a port that disappeared, a radio that was disabled —
-	// can be removed rather than lingering as unavailable forever.
+	// can be removed rather than lingering with nothing to update them.
 	c.mu.Lock()
 	previous := c.announced[dev.MAC]
 	c.announced[dev.MAC] = topics
@@ -274,7 +274,7 @@ func (c *Coordinator) DiscoveryConfig(baseTopic, language string) hass.Config {
 //
 // Called only once the classic layer has actually answered: announcing
 // them without it would create entities whose topics never receive a
-// value, leaving them unavailable forever (CONCEPT.md §3.3).
+// value, leaving them at "unknown" forever (CONCEPT.md §3.3).
 func (c *Coordinator) publishHealthDiscovery(ctx context.Context) error {
 	if c.hass == nil || c.healthDiscovered.Load() {
 		return nil

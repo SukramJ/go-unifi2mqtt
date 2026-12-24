@@ -450,7 +450,7 @@ func TestAFreshProcessClaimsNothing(t *testing.T) {
 // with its retained config.
 //
 // The rule is a claim list instead of a predicate: the sweep may retract
-// only a topic this process published since it started. The
+// only a topic this process published since it started, whatever a payload
 // looks like — which is why the setup below still asserts that it looks
 // exactly like ours. If it stopped doing so, this test would pass while
 // measuring nothing.
