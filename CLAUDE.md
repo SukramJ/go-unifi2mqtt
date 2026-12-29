@@ -150,8 +150,8 @@ etc. — no special test runner beyond `go test`.
   `addon/CHANGELOG.md` (the file Home Assistant renders in the add-on
   UI's Changelog tab) — keep the two changelog files identical.
 - **CI** (`.github/workflows/ci.yml`) runs three jobs: `lint` (go vet +
-  gofumpt check), `test` (matrix across ubuntu/macos/windows with the
-  race detector), `build` (compiles the binary and checks the
+  gofumpt check), `test` (ubuntu, with the
+  race detector; `macos.yml` runs it weekly on macOS), `build` (compiles the binary and checks the
   `--version` banner). Separate workflows publish the Docker image, the
   HA add-on image, and run CodeQL + Dependabot auto-merge.
 
