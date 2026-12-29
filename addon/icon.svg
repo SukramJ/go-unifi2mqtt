@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (C) 2026 The go-unifi2mqtt Authors. -->
+<!-- The add-on icon: a switch and the wireless network above it. No
+     Ubiquiti mark is used.
+     Render: rsvg-convert -w 256 -h 256 addon/icon.svg -o addon/icon.png -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8b6cf0"/>
+      <stop offset="1" stop-color="#5a35c4"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <!-- the wireless network -->
+  <g stroke="#ffffff" stroke-width="16" stroke-linecap="round" fill="none">
+    <path d="M64 92 A90 90 0 0 1 192 92"/>
+    <path d="M92 120 A51 51 0 0 1 164 120"/>
+  </g>
+  <circle cx="128" cy="144" r="11" fill="#ffffff"/>
+  <!-- the switch with its ports -->
+  <rect x="40" y="168" width="176" height="48" rx="13" fill="#ffffff"/>
+  <g fill="#5a35c4">
+    <rect x="58" y="183" width="22" height="18" rx="4"/>
+    <rect x="88" y="183" width="22" height="18" rx="4"/>
+    <rect x="118" y="183" width="22" height="18" rx="4"/>
+    <rect x="148" y="183" width="22" height="18" rx="4"/>
+  </g>
+  <circle cx="193" cy="192" r="7" fill="#3ecf8e"/>
+</svg>
