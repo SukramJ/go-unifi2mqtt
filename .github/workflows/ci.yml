@@ -3,8 +3,8 @@
 #
 # GitHub Actions CI for go-unifi2mqtt.
 #
-# Three jobs: lint (gofumpt + go vet), test (matrix across the OS
-# triplet the daemon supports — race detector on, so CGo enabled for
+# Three jobs: lint (gofumpt + go vet), test (Linux; macOS runs
+# weekly in macos.yml — race detector on, so CGo enabled for
 # this single step), build (sanity-check that the binary produces a
 # version banner). Concurrency cancels stale runs on the same ref so
 # a fast-pushing developer isn't billed for outdated commits.
@@ -53,6 +53,14 @@ jobs:
           cache: true
       - name: go vet
         run: go vet ./...
+      # Compiles the module and its tests for the systems pull requests do
+      # not run on.
+      - name: go vet (macOS, Windows)
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          GOOS=darwin GOARCH=arm64 go vet ./...
+          GOOS=windows GOARCH=amd64 go vet ./...
       - name: gofumpt
         run: |
           go install mvdan.cc/gofumpt@${{ env.GOFUMPT_VERSION }}
@@ -69,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
