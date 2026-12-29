@@ -1,3 +1,10 @@
+# Unreleased
+
+## Fixed
+
+- **The add-on has its own icon and logo.** It showed those of
+  go-mtec2mqtt, the name "mtec2mqtt" included.
+
 # Version 3.5.0 (2026-12-24)
 
 ## Changed

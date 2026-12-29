@@ -158,7 +158,7 @@ func (r row) covers(name string) bool {
 var signs = map[string][2]string{
 	".go": {"// "}, ".ts": {"// "}, ".js": {"// "}, ".mjs": {"// "},
 	".sh": {"# "}, ".py": {"# "}, ".yaml": {"# "}, ".yml": {"# "}, ".service": {"# "}, ".txt": {"# "},
-	".svelte": {"<!-- ", " -->"}, ".html": {"<!-- ", " -->"}, ".css": {"/* ", " */"},
+	".svelte": {"<!-- ", " -->"}, ".html": {"<!-- ", " -->"}, ".svg": {"<!-- ", " -->"}, ".css": {"/* ", " */"},
 	"Dockerfile": {"# "}, "Makefile": {"# "}, ".conf": {"# "}, "pre-commit": {"# "},
 }
 
@@ -544,7 +544,7 @@ func TestGuardRefuses(t *testing.T) {
 		{"own", "a.go", head + "\n\npackage a\n", "\n" + worksHeading + "\n", ""},
 		{"portion", "a.go", head + portions + lib.notice + ".\n\n// F is a port of lib.\npackage a\n", page, ""},
 		{"no head", "a.go", "package a\n", "\n" + worksHeading + "\n", "does not open with"},
-		{"no head, no row", "a.svg", "<svg/>", "\n" + worksHeading + "\n", "no row of unheaded.tsv"},
+		{"no head, no row", "a.webp", "<svg/>", "\n" + worksHeading + "\n", "no row of unheaded.tsv"},
 		{"notice of no row", "a.go", head + portions + "lib, MIT.\n\npackage a\n", page, "no notice of works.tsv"},
 		{"port unsaid", "a.go", head + "\n\npackage a\n\n// F is a port of lib.\nvar F int\n", "\n" + worksHeading + "\n", "names lib, its copyright line does not"},
 		{"port denied", "a.go", head + "\n\npackage a\n\n// F is no port of lib.\nvar F int\n", "\n" + worksHeading + "\n", ""},
