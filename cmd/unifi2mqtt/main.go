@@ -230,7 +230,7 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 			classicAttempts.Attempt(diag.Attempt{Subject: diag.ClassicSubject, Step: step, Quiet: true, Identifiers: ids})(cerr)
 		}
 	}
-	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe, capture.Redactor().AddSecret)
+	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe, capture.Redactor().AddRotatingSecret)
 	if err != nil {
 		return err
 	}
