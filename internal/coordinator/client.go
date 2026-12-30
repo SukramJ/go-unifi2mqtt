@@ -229,7 +229,8 @@ func (c *Coordinator) retire(ctx context.Context, key string) bool {
 	return true
 }
 
-// noteBlocked records what a block command of this run did.
+// noteBlocked records what a block command of this run did. A client that is
+// not known has nothing to record: only unblocking reaches one.
 func (c *Coordinator) noteBlocked(key string, blocked bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

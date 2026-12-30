@@ -168,7 +168,9 @@ CLIENTS:
   SSIDS: []
 
   # When non-empty, ONLY these MAC addresses are published and every other
-  # filter above is bypassed — the explicit allowlist wins.
+  # filter above is bypassed — the explicit allowlist wins. With
+  # CONTROLS.CLIENT_BLOCK, a client named here can be unblocked even if the
+  # console has not listed it since the bridge started.
   INCLUDE_MACS: []
 
   # MAC addresses never published. Checked first, so it also overrides

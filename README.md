@@ -195,10 +195,18 @@ A command has to name an object the bridge has published since its start: a
 device of the site, a PoE port of it, an SSID the console has listed, or a
 client that passed the filters. Anything else is refused. So blocking and
 authorizing a client need `CLIENTS.ENABLE`; without it no client is published,
-and there is no switch or button for one either. The bridge reads the list of
-connected clients, and a blocked client may be missing from it (not verified
-against a console): one that is blocked while the bridge restarts may
-afterwards have to be unblocked on the console.
+and there is no switch or button for one either.
+
+The bridge reads the list of connected clients, and a blocked client may be
+missing from it (not verified against a console). A client named in
+`CLIENTS.INCLUDE_MACS` can therefore be **unblocked** without having been
+published since the start, unless `EXCLUDE_MACS` names it too; blocking it
+still needs that. The command does not
+change its `blocked` item: that keeps the value of the earlier run, which may
+be `false` although the client was blocked, until the console lists the client
+again. Any other client that is blocked while the bridge restarts may
+afterwards have to be unblocked on the console. `INCLUDE_MACS` is no mere
+addition: once it is set, only the clients in it are published.
 
 `bridge` sits beside the sites as a literal item, so a site whose
 reference is `bridge`, `alarm`, `security`, `system` or one of the
@@ -413,7 +421,7 @@ they stay in memory. In a container, mount a volume and set
 | `console-version-untested` | you | UniFi Network is older than the verified 10.5 (the start succeeds) |
 | `classic-login-failed`, `classic-2fa-required` | you | the classic layer could not log in |
 | `capability-unavailable` | you | a command needs the classic layer, which is off or degraded |
-| `command-target-unknown` | you | a command names a device, port, client or SSID the bridge has not published since its start |
+| `command-target-unknown` | you | a command names a device, port, client or SSID the bridge has not published since its start (unblocking a client in `CLIENTS.INCLUDE_MACS` is allowed without that) |
 | `command-refused` | console | the console refused a command (its answer is in the report) |
 | `command-queue-full` | you | too many commands at once |
 | `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |

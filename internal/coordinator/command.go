@@ -459,7 +459,8 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 // dispatch sends the command to the console. Every command names an
 // object this bridge publishes, which is looked up here: a topic can carry
 // any id, and the filters are the operator's word on which clients the
-// bridge has to do with.
+// bridge has to do with. The one exception is unblocking a client named in
+// INCLUDE_MACS, see [Coordinator.includesClient].
 func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 	switch cmd.kind {
 	case cmdKindRestart, cmdKindPowerCycle, cmdKindLocate:
@@ -480,7 +481,7 @@ func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 		}
 
 	case cmdKindBlock:
-		if !c.publishesClient(cmd.mac.String()) {
+		if !c.publishesClient(cmd.mac.String()) && (cmd.on || !c.includesClient(cmd.mac)) {
 			return errUnknownClient
 		}
 		if err := c.src.SetClientBlocked(ctx, c.site.ID, cmd.mac, cmd.on); err != nil {
@@ -541,6 +542,20 @@ func (c *Coordinator) publishesClient(key string) bool {
 	defer c.mu.RUnlock()
 	_, ok := c.clients[key]
 	return ok
+}
+
+// includesClient reports whether the operator named the client in
+// INCLUDE_MACS and the bridge would publish it if the console listed it. A
+// client that was blocked before this run may be missing from the list
+// (not verified against a console), and could not be unblocked otherwise.
+func (c *Coordinator) includesClient(mac model.MAC) bool {
+	if !c.cfg.Clients.Enable {
+		return false
+	}
+	cl := model.Client{MAC: mac}
+	f := newClientFilter(&c.cfg.Clients, nil, c.log)
+	keep, _ := f.keep(&cl) // EXCLUDE_MACS wins here too
+	return keep && f.configured(&cl)
 }
 
 // wlanIDFor resolves the id level of an SSID's topic to the console's own

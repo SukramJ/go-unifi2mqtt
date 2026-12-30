@@ -662,3 +662,86 @@ func TestWLANCommandUsesTheConsolesID(t *testing.T) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
+
+// A client that is blocked while the bridge restarts may be missing from
+// the console's list. The operator's own list names it, so it can be
+// unblocked all the same; nothing else gets through that way.
+func TestUnblockOfAnIncludedClient(t *testing.T) {
+	t.Parallel()
+
+	const included = "client/00005e005377/blocked"
+	unblock := actuatorCall{kind: "block", mac: "00005e005377", on: false}
+	restart := actuatorCall{kind: "restart", id: "id-sw"}
+
+	for name, tt := range map[string]struct {
+		setup          func(*config.Config)
+		topic, payload string
+		want           actuatorCall
+	}{
+		"unblock":               {topic: included, payload: "false", want: unblock},
+		"topic in another case": {topic: "client/00-00-5E-00-53-77/blocked", payload: "OFF", want: unblock},
+		"block":                 {topic: included, payload: "true", want: restart},
+		"another client":        {topic: "client/00005e005378/blocked", payload: "false", want: restart},
+		"excluded as well": {
+			setup: func(c *config.Config) { c.Clients.ExcludeMACs = []string{"00:00:5e:00:53:77"} },
+			topic: included, payload: "false", want: restart,
+		},
+		"clients off": {
+			setup: func(c *config.Config) { c.Clients.Enable = false },
+			topic: included, payload: "false", want: restart,
+		},
+		"control off": {
+			setup: func(c *config.Config) { c.Controls.ClientBlock = false },
+			topic: included, payload: "false", want: restart,
+		},
+		"authorize": {topic: "client/00005e005377/cmd/authorize", payload: "{}", want: restart},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			h := controlHarness(t, "")
+			h.c.cfg.Clients.IncludeMACs = []string{"00:00:5E:00:53:77"}
+			if tt.setup != nil {
+				tt.setup(h.c.cfg)
+			}
+			h.pollClients(t) // the console lists nobody
+			runCommands(t, h.c)
+
+			// The restart runs after the command, so it is the first call
+			// when the command was refused.
+			deliver(h.c, "unifi/set/default/"+tt.topic, tt.payload, false)
+			deliver(h.c, "unifi/set/default/device/00005e005302/cmd/restart", "PRESS", false)
+			if got := waitForCall(t, h); got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// An unblocked client nobody has listed yet stays unknown: its topics come
+// with the poll that lists it, and say what the console says.
+func TestUnblockedClientIsPublishedOnceListed(t *testing.T) {
+	t.Parallel()
+
+	const topic = "unifi/status/default/client/00005e005377/blocked"
+	h := controlHarness(t, "")
+	h.c.cfg.Clients.IncludeMACs = []string{"00:00:5e:00:53:77"}
+	phone := wireless("00:00:5e:00:53:77")
+	h.pollClients(t)
+
+	if err := h.c.dispatch(t.Context(), command{kind: cmdKindBlock, mac: phone.MAC}); err != nil {
+		t.Fatalf("unblock: %v", err)
+	}
+	h.pollClients(t)
+	if h.c.publishesClient(phone.Key()) {
+		t.Error("the client is known before the console listed it")
+	}
+	if got, ok := h.broker.latest(topic); ok {
+		t.Errorf("%s = %q before the console listed the client", topic, got)
+	}
+
+	h.pollClients(t, phone)
+	if got, _ := h.broker.latest(topic); got != "false" {
+		t.Errorf("%s = %q, want false", topic, got)
+	}
+}

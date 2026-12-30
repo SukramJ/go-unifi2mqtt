@@ -151,7 +151,7 @@ Empty lists mean "no restriction on this dimension".
 | `clients_networks` | `[]` | Network names, e.g. `["LAN", "IoT"]`. |
 | `clients_vlans` | `[]` | VLAN IDs, e.g. `[1, 20]`. |
 | `clients_ssids` | `[]` | SSIDs. **Needs `classic_enable`** — the Integration API does not report a client's SSID. |
-| `clients_include_macs` | `[]` | When set, **only** these MACs. This is an either/or: it bypasses every other filter, it does not add to them. |
+| `clients_include_macs` | `[]` | When set, **only** these MACs. This is an either/or: it bypasses every other filter, it does not add to them. With `controls_client_block`, a client named here can be unblocked even if the console has not listed it since the add-on started. |
 | `clients_exclude_macs` | `[]` | Never published. Beats everything, including the allowlist. |
 | `clients_exclude_guests` | `true` | Skip guest-network clients. |
 | `clients_max` | `100` | Cap for new clients; reaching it logs a warning naming how many matched. A client already published keeps its place. Clients that left stay as `not_home`, up to 500 clients in all (twice `clients_max` if that is more); beyond that the one away the longest is removed, except those in `clients_include_macs`. |
@@ -192,6 +192,15 @@ Turning a classic-only control on without `classic_enable` is a startup
 error rather than a silently dead entity. `controls_guest_authorize` and
 `controls_client_block` act on published clients: they have no effect
 while `clients_enable` is off.
+
+A client has to be published since the add-on started before it can be
+blocked. Unblocking also works without that for a client in
+`clients_include_macs` that is not in `clients_exclude_macs`. Its switch, if
+Home Assistant still has one from before the restart, keeps its last value until
+the console lists the client again; send the off command even if it already
+shows off. Any other client that is
+blocked while the add-on restarts may be missing from the console's list (not
+verified against a console) and then has to be unblocked on the console.
 
 > **Anyone who can publish to your broker can restart your network
 > hardware.** Restrict write access with a broker ACL before enabling
