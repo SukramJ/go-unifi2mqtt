@@ -195,8 +195,10 @@ while `clients_enable` is off.
 
 A client has to be published since the add-on started before it can be
 blocked. Unblocking also works without that for a client in
-`clients_include_macs` that is not in `clients_exclude_macs`; its switch
-changes once the console lists the client again. Any other client that is
+`clients_include_macs` that is not in `clients_exclude_macs`. Its switch, if
+Home Assistant still has one from before the restart, keeps its last value until
+the console lists the client again; send the off command even if it already
+shows off. Any other client that is
 blocked while the add-on restarts may be missing from the console's list (not
 verified against a console) and then has to be unblocked on the console.
 

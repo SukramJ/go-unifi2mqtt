@@ -201,7 +201,9 @@ The bridge reads the list of connected clients, and a blocked client may be
 missing from it (not verified against a console). A client named in
 `CLIENTS.INCLUDE_MACS` can therefore be **unblocked** without having been
 published since the start, unless `EXCLUDE_MACS` names it too; blocking it
-still needs that. Its `blocked` item changes once the console lists the client
+still needs that. The command does not
+change its `blocked` item: that keeps the value of the earlier run, which may
+be `false` although the client was blocked, until the console lists the client
 again. Any other client that is blocked while the bridge restarts may
 afterwards have to be unblocked on the console. `INCLUDE_MACS` is no mere
 addition: once it is set, only the clients in it are published.

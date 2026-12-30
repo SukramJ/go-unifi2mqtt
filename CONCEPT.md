@@ -971,7 +971,7 @@ production:
 | `CLIENTS.SSIDS` non-empty ⇒ `CLASSIC_ENABLE`                             | error     |
 | `CLIENTS.VLANS`/`NETWORKS` non-empty                                     | fine — works officially via IP-subnet mapping (§2.2) |
 | `CONTROLS.CLIENT_BLOCK`/`WLAN_ENABLE`/`DEVICE_LOCATE` ⇒ `CLASSIC_ENABLE` | error     |
-| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so it has no entity and its commands are refused, also for a client in `INCLUDE_MACS` |
+| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so none gets an entity and its commands are refused, also for a client in `INCLUDE_MACS` |
 | `MQTT_TLS_INSECURE` or `MQTT_TLS_CA` without `MQTT_TLS`                  | warning   |
 | `MQTT_TLS` with `MQTT_PORT` 1883 written out (left out, it is 8883)      | warning   |
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |

@@ -24,8 +24,10 @@
   bridge reads the list of connected clients, and a blocked client may be
   missing from it (not verified against a console). So a client named in
   `CLIENTS.INCLUDE_MACS`, and not in `EXCLUDE_MACS`, can be unblocked without
-  having been published since the start; its switch changes once the console
-  lists it again. Any other client that is blocked while the bridge restarts
+  having been published since the start. Home Assistant has a switch for such a
+  client only if the broker still holds the one of the earlier run; it keeps that
+  run's last value until the console lists the client again. Unblocking is its
+  off command, or `false` on the client's `blocked` command topic. Any other client that is blocked while the bridge restarts
   may afterwards have to be unblocked on the console.
 - **A device keeps its entities through a list that lacks it once**: they are
   removed when three device polls in a row did not list the device and two
