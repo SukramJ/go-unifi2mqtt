@@ -163,7 +163,9 @@ func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 type Request struct {
 	Method string
 	// Path is appended to the base URL, e.g.
-	// "/proxy/network/integration/v1/sites".
+	// "/proxy/network/integration/v1/sites". An id in it goes through
+	// [url.PathEscape]; a path with an empty segment, "." or "..", which
+	// that leaves alone, is refused.
 	Path string
 	// Query is optional; nil sends no query string.
 	Query url.Values
@@ -220,6 +222,9 @@ type ResponseMeta struct {
 
 // DoWithResponse is Do, additionally returning the response metadata.
 func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseMeta, error) {
+	if err := checkPath(req.Path); err != nil {
+		return nil, fmt.Errorf("unifi: %s: %w", req.Method, err)
+	}
 	backoff := time.Second
 
 	for attempt := 0; ; attempt++ {
@@ -246,6 +251,19 @@ func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseM
 		}
 		backoff = min(2*backoff, time.Minute)
 	}
+}
+
+// checkPath refuses a path that does not name what its caller meant: an
+// id that is empty or a dot segment moves the request to another
+// endpoint.
+func checkPath(path string) error {
+	for seg := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+		switch seg {
+		case "", ".", "..":
+			return fmt.Errorf("request path %q has the segment %q", path, seg)
+		}
+	}
+	return nil
 }
 
 // errAnswerLost reports a command the console accepted by its status and

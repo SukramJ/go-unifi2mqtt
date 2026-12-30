@@ -7,6 +7,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -178,7 +179,7 @@ type devmgrCommand struct {
 // grows (CONCEPT.md §13.2).
 func (c *Client) SetWLANEnabled(ctx context.Context, siteRef, wlanID string, enabled bool) error {
 	body := map[string]bool{"enabled": enabled}
-	return c.do(ctx, http.MethodPut, c.sitePath(siteRef, "/rest/wlanconf/"+wlanID), body, nil)
+	return c.do(ctx, http.MethodPut, c.sitePath(siteRef, "/rest/wlanconf/"+url.PathEscape(wlanID)), body, nil)
 }
 
 // SetLocate turns a device's locate LED on or off.

@@ -877,3 +877,44 @@ func TestCommandAnswers(t *testing.T) {
 		}
 	}
 }
+
+// An id is one segment of the request path, whatever characters it has.
+func TestWLANIDIsOnePathSegment(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var sent []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/login" {
+			mu.Lock()
+			sent = append(sent, r.RequestURI)
+			mu.Unlock()
+		}
+		_, _ = io.WriteString(w, `{"meta":{"rc":"ok"}}`)
+	}))
+	t.Cleanup(ts.Close)
+	c := newClient(t, ts.URL)
+
+	const base = "/proxy/network/api/s/default/rest/wlanconf/"
+	for id, want := range map[string]string{
+		"64a1":     base + "64a1",
+		"a/b":      base + "a%2Fb",
+		"..%2Fx":   base + "..%252Fx",
+		"id?x=1#y": base + "id%3Fx=1%23y",
+		"..":       "",
+		".":        "",
+		"":         "",
+	} {
+		sent = nil
+		err := c.SetWLANEnabled(t.Context(), siteRef, id, true)
+		if want == "" {
+			if err == nil || len(sent) != 0 {
+				t.Errorf("id %q: error %v, requests %q; want it refused", id, err, sent)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(sent, []string{want}) {
+			t.Errorf("id %q: error %v, requests %q, want %q", id, err, sent, want)
+		}
+	}
+}

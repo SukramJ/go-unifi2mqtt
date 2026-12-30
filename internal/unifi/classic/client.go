@@ -524,7 +524,7 @@ func (c *Client) sitePath(siteRef, path string) string {
 	c.mu.Lock()
 	prefix := c.layout.apiPrefix
 	c.mu.Unlock()
-	return prefix + "/api/s/" + siteRef + path
+	return prefix + "/api/s/" + url.PathEscape(siteRef) + path
 }
 
 // LoggedIn reports whether a session is currently established.
