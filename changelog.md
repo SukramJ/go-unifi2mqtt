@@ -34,7 +34,7 @@
 - The log warns with `web.open` when the page is open to the network without
   credentials; the bridge's own warning about it is gone. Failed logins are
   logged as `web.login_failed`, at most once a minute.
-- Library updates: go-bridgeui v0.10.0: long log texts in a report are cut, an
+- Library updates: go-bridgeui v0.11.0: long log texts in a report are cut, an
   open page connects again by itself after a restart behind Ingress, state
   colours have more contrast; go-hamqtt v0.46.0: a state or a discovery config
   whose write ended with an error is sent again; go-mqtt v1.10.0.
