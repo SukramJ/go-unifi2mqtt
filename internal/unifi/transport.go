@@ -174,6 +174,11 @@ type Request struct {
 	// Out receives the decoded JSON response when non-nil. A nil Out
 	// discards the body, which is what actuator calls want.
 	Out any
+	// Raw receives the response body unread when non-nil. It is for a
+	// command whose answer has to be looked at: a body that is not the
+	// expected JSON is the caller's to judge, and no reason to send the
+	// command again.
+	Raw *[]byte
 	// NoRateLimitRetry hands a 429 back instead of waiting and repeating
 	// the request. For a login the repetition is one more attempt on an
 	// account the console is about to lock.
@@ -243,13 +248,17 @@ func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseM
 	}
 }
 
+// errAnswerLost reports a command the console accepted by its status and
+// whose answer broke off. Sending it again could carry it out twice.
+var errAnswerLost = errors.New("the console's answer broke off")
+
 // retryable reports whether err is worth another attempt. A cancelled
 // context never is — the caller is shutting down.
 func retryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	if errors.Is(err, ErrResponseTooLarge) {
+	if errors.Is(err, ErrResponseTooLarge) || errors.Is(err, errAnswerLost) {
 		return false
 	}
 	if apiErr, ok := errors.AsType[*APIError](err); ok {
@@ -323,6 +332,13 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, t.responseError(req, resp)
+	}
+	if req.Raw != nil {
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, fmt.Errorf("unifi: %s %s: %w: %w", req.Method, req.Path, errAnswerLost, err)
+		}
+		*req.Raw = body
 	}
 	if req.Out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(req.Out); err != nil {

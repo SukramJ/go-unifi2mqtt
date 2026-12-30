@@ -17,6 +17,11 @@
 
 ## Fixed
 
+- **A command the classic API refuses counts as failed** (block a client,
+  locate a device, switch an SSID): the console reports it in the body of a
+  200, which was not read. An expired session is renewed and the command sent
+  once more; any other refusal is logged and reported as `command-refused`.
+
 # Version 3.6.0 (2026-12-30)
 
 ## Added

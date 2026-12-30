@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -805,5 +806,74 @@ func TestBothLayoutsFailingNamesBoth(t *testing.T) {
 	}
 	if !containsAll(err.Error(), "/api/auth/login", "/api/login") {
 		t.Errorf("error = %v, want it to name both login paths", err)
+	}
+}
+
+// A command meets an expired session in the same form as a read does: a
+// 200 with the error in its body.
+func TestCommandOnAnExpiredSessionIsRepeated(t *testing.T) {
+	t.Parallel()
+
+	srv := &unifiOS{}
+	ts := httptest.NewServer(srv.handler(t))
+	t.Cleanup(ts.Close)
+
+	c := newClient(t, ts.URL)
+	if err := c.Login(t.Context()); err != nil {
+		t.Fatalf("Login: %v", err)
+	}
+	srv.expireOnce.Store(true)
+	if err := c.SetClientBlocked(t.Context(), siteRef, model.MustParseMAC("00:00:5e:00:53:10"), true); err != nil {
+		t.Fatalf("SetClientBlocked: %v", err)
+	}
+	if logins, requests := srv.logins.Load(), srv.requests.Load(); logins != 2 || requests != 2 {
+		t.Errorf("%d logins and %d requests, want one new login and the command once more", logins, requests)
+	}
+}
+
+// What the console answers to a command decides whether it was carried
+// out; the status alone does not.
+func TestCommandAnswers(t *testing.T) {
+	t.Parallel()
+
+	mac := model.MustParseMAC("00:00:5e:00:53:10")
+	commands := map[string]func(ctx context.Context, c *classic.Client) error{
+		"block":  func(ctx context.Context, c *classic.Client) error { return c.SetClientBlocked(ctx, siteRef, mac, true) },
+		"locate": func(ctx context.Context, c *classic.Client) error { return c.SetLocate(ctx, siteRef, mac, true) },
+		"wlan":   func(ctx context.Context, c *classic.Client) error { return c.SetWLANEnabled(ctx, siteRef, "w1", true) },
+	}
+	for _, tt := range []struct {
+		name, body string
+		wantErr    string
+	}{
+		{"done", `{"meta":{"rc":"ok"},"data":[]}`, ""},
+		{"no body", "", ""},
+		{"refused", `{"meta":{"rc":"error","msg":"api.err.NoPermission"},"data":[]}`, "api.err.NoPermission"},
+		{"not this API", `<html>sign in</html>`, "decode response"},
+	} {
+		for name, run := range commands {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				var requests atomic.Int32
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/auth/login" {
+						_, _ = io.WriteString(w, `{"meta":{"rc":"ok"}}`)
+						return
+					}
+					requests.Add(1)
+					_, _ = io.WriteString(w, tt.body)
+				}))
+				t.Cleanup(ts.Close)
+
+				err := run(t.Context(), newClient(t, ts.URL))
+				if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %v, want %q", err, tt.wantErr)
+				}
+				if got := requests.Load(); got != 1 {
+					t.Errorf("sent the command %d times, want once", got)
+				}
+			})
+		}
 	}
 }

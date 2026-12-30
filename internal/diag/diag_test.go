@@ -100,6 +100,7 @@ func TestClassify(t *testing.T) {
 		{"target", cmd, TargetUnknown(errors.New("coordinator: no device")), CodeCommandTargetUnknown},
 		{"capability", cmd, unifi.ErrCapabilityUnavailable, CodeCapabilityUnavailable},
 		{"command 400", cmd, apiErr(400), CodeCommandRefused},
+		{"command refused in a 200", cmd, apiErr(200), CodeCommandRefused},
 		{"command 401", cmd, apiErr(401), CodeAPIKeyRefused},
 		{"command 5xx", cmd, apiErr(500), CodeConsoleServerError},
 	} {

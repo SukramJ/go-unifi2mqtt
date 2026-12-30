@@ -151,7 +151,8 @@ func commandCode(err error) (diagreport.Code, []string, bool) {
 	case errors.Is(err, unifi.ErrCapabilityUnavailable):
 		return CodeCapabilityUnavailable, ev, true
 	}
-	if ae, ok := errors.AsType[*unifi.APIError](err); ok && ae.Status >= 400 && ae.Status < 500 &&
+	// Below 400 it is the classic API's refusal in the body of a 200.
+	if ae, ok := errors.AsType[*unifi.APIError](err); ok && ae.Status < 500 &&
 		ae.Status != http.StatusUnauthorized && ae.Status != http.StatusForbidden && ae.Status != http.StatusTooManyRequests {
 		return CodeCommandRefused, ev, true
 	}

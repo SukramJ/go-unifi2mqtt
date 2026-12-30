@@ -56,7 +56,8 @@ const (
 	// CodeCommandTargetUnknown: a command names a device or client that is
 	// not in the current poll.
 	CodeCommandTargetUnknown diagreport.Code = "command-target-unknown"
-	// CodeCommandRefused: the console refused the command (4xx).
+	// CodeCommandRefused: the console refused the command (4xx, or an
+	// error in the body of a 200).
 	CodeCommandRefused diagreport.Code = "command-refused"
 	// CodeCommandQueueFull: more commands arrived than the queue holds.
 	CodeCommandQueueFull diagreport.Code = "command-queue-full"
