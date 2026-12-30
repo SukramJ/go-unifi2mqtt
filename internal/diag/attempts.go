@@ -23,6 +23,9 @@ type Attempt struct {
 	// Quiet attempts report failures only: the loops beside the device
 	// poll, whose first success would only repeat its start report.
 	Quiet bool
+	// Identify, when set, names further identifiers in a report that is
+	// cut: what is known then, not when the attempt started.
+	Identify func(*diagreport.Recorder)
 }
 
 // failHistory is the log before the first failed attempt of a run that a
@@ -98,6 +101,9 @@ func (a *Attempts) Attempt(at Attempt) func(err error, attrs ...diagreport.Attr)
 		rec := a.Store.Begin(diagreport.KindConnection, begin)
 		if ids := nonEmpty(at.Identifiers); len(ids) > 0 {
 			rec.Identify("site", ids...)
+		}
+		if at.Identify != nil {
+			at.Identify(rec)
 		}
 		all := []diagreport.Attr{{Key: "duration", Value: a.now().Sub(start).Round(time.Millisecond).String()}}
 		if a.Attrs != nil {

@@ -104,7 +104,8 @@ func newOptions(opts []Option) options {
 }
 
 // LoadFile reads and parses the config file at path, then applies the
-// env overlay and validation.
+// env overlay and validation. As [Load] does, it returns a configuration
+// that does not validate with the error.
 func LoadFile(path string, env Env, opts ...Option) (*Config, error) {
 	f, err := os.Open(path) //nolint:gosec // operator-supplied config path is the point
 	if err != nil {
@@ -114,7 +115,7 @@ func LoadFile(path string, env Env, opts ...Option) (*Config, error) {
 
 	cfg, err := Load(f, env, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("config: %s: %w", path, err)
+		return cfg, fmt.Errorf("config: %s: %w", path, err)
 	}
 	return cfg, nil
 }
@@ -130,6 +131,10 @@ const portNotGiven = -1
 // An empty reader is valid and yields a config built from defaults and
 // env alone — that is the path the Home Assistant add-on and env-only
 // container deployments take.
+//
+// A configuration that does not validate is returned with the error: the
+// report of the failed start has to know its names and secrets. It is not
+// to be run.
 func Load(r io.Reader, env Env, opts ...Option) (*Config, error) {
 	cfg := defaults()
 	cfg.MQTTPort = portNotGiven
@@ -169,7 +174,7 @@ func Load(r io.Reader, env Env, opts ...Option) (*Config, error) {
 	}
 
 	if err := cfg.validate(newOptions(opts)); err != nil {
-		return nil, err
+		return &cfg, err
 	}
 	return &cfg, nil
 }
@@ -293,6 +298,10 @@ func applyEnv(cfg *Config, env Env) error {
 		"WEB_BIND":     str(&cfg.WebBind),
 		"WEB_USER":     str(&cfg.WebUser),
 		"WEB_PASSWORD": secret(&cfg.WebPassword),
+
+		"WEB_ALLOWED_HOSTS":   list(&cfg.WebAllowedHosts),
+		"WEB_TRUSTED_PROXIES": list(&cfg.WebTrustedProxies),
+		"WEB_ALLOWED_PEERS":   list(&cfg.WebAllowedPeers),
 
 		// General
 		"LANGUAGE": str(&cfg.Language),

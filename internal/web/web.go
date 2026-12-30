@@ -70,10 +70,15 @@ func New(app *config.Config, store *state.Store, logger *slog.Logger, diag Diagn
 		panic("web: " + err.Error())
 	}
 	return bridgeui.New(bridgeui.Options{
-		Bind:         app.WebBind,
-		User:         app.WebUser,
-		Password:     app.WebPassword.Reveal(),
-		Realm:        "go-unifi2mqtt",
+		Bind:     app.WebBind,
+		User:     app.WebUser,
+		Password: app.WebPassword.Reveal(),
+		Realm:    "go-unifi2mqtt",
+
+		AllowedHosts:   app.WebAllowedHosts,
+		TrustedProxies: app.WebTrustedProxyPrefixes(),
+		AllowedPeers:   app.WebAllowedPeerPrefixes(),
+
 		Logger:       logger,
 		Language:     app.Language,
 		Layout:       layout,

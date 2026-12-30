@@ -178,21 +178,6 @@ func TestRunScriptPassesEveryOption(t *testing.T) {
 func TestRunScriptPicksThePort(t *testing.T) {
 	t.Parallel()
 
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("no bash")
-	}
-	const stub = `
-bashio::config() { local v="opt_${1%% *}"; printf '%s' "${!v}"; }
-bashio::config.has_value() { local v="opt_$1"; [ -n "${!v}" ]; }
-bashio::services.available() { [ -n "$svc_host" ]; }
-bashio::services() { local v="svc_$2"; printf '%s' "${!v}"; }
-bashio::var.true() { [ "$1" = "true" ]; }
-bashio::log.info() { :; }
-bashio::log.warning() { :; }
-exec() { printf 'port=%s tls=%s\n' "${UNIFI_MQTT_PORT-unset}" "$UNIFI_MQTT_TLS"; exit 0; }
-. ../../script/run.sh
-`
 	tests := []struct {
 		name string
 		env  []string
@@ -210,17 +195,68 @@ exec() { printf 'port=%s tls=%s\n' "${UNIFI_MQTT_PORT-unset}" "$UNIFI_MQTT_TLS";
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			cmd := exec.CommandContext(t.Context(), bash, "-c", stub)
-			cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, tt.env...)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("run.sh: %v\n%s", err, out)
-			}
-			if got := strings.TrimSpace(string(out)); got != tt.want {
+			if got := runScript(t, `port=${UNIFI_MQTT_PORT-unset} tls=$UNIFI_MQTT_TLS`, tt.env...); got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
 	}
+}
+
+// Without a password the page serves Ingress alone, also on a mapped port;
+// with one it asks for it, whoever connects. Half a login goes through as it
+// is, and the daemon refuses it.
+func TestRunScriptSaysWhoMayOpenThePage(t *testing.T) {
+	t.Parallel()
+
+	const show = `user=${UNIFI_WEB_USER-unset} password=${UNIFI_WEB_PASSWORD-unset} ` +
+		`proxies=${UNIFI_WEB_TRUSTED_PROXIES-unset} peers=${UNIFI_WEB_ALLOWED_PEERS-unset}`
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"no login", nil, "user=unset password=unset proxies=172.30.32.2/32 peers=172.30.32.2/32"},
+		{"login", []string{"opt_web_user=a", "opt_web_password=b"}, "user=a password=b proxies=172.30.32.2/32 peers=unset"},
+		{"user alone", []string{"opt_web_user=a"}, "user=a password=unset proxies=172.30.32.2/32 peers=172.30.32.2/32"},
+		{"password alone", []string{"opt_web_password=b"}, "user=unset password=b proxies=172.30.32.2/32 peers=unset"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := runScript(t, show, tt.env...); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// runScript runs run.sh with the options (opt_<name>) and the MQTT service
+// (svc_<key>) in env, and returns show, a shell text, as it expands where
+// the script would start the daemon.
+func runScript(t *testing.T, show string, env ...string) string {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("no bash")
+	}
+	stub := `
+bashio::config() { local v="opt_${1%% *}"; printf '%s' "${!v}"; }
+bashio::config.has_value() { local v="opt_$1"; [ -n "${!v}" ]; }
+bashio::services.available() { [ -n "$svc_host" ]; }
+bashio::services() { local v="svc_$2"; printf '%s' "${!v}"; }
+bashio::var.true() { [ "$1" = "true" ]; }
+bashio::log.info() { :; }
+bashio::log.warning() { :; }
+exec() { printf '%s\n' "` + show + `"; exit 0; }
+. ../../script/run.sh
+`
+	cmd := exec.CommandContext(t.Context(), bash, "-c", stub)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("run.sh: %v\n%s", err, out)
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // Whatever git keeps out because it holds credentials must stay out of

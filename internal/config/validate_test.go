@@ -298,23 +298,6 @@ CLIENTS:
 			want:     true,
 		},
 		{
-			name: "web UI exposed without auth warns",
-			yaml: minimal + `
-WEB_ENABLE: true
-WEB_BIND: "0.0.0.0:8080"
-`,
-			wantHint: "without authentication",
-			want:     true,
-		},
-		{
-			name: "localhost web UI without auth does not warn",
-			yaml: minimal + `
-WEB_ENABLE: true
-`,
-			wantHint: "without authentication",
-			want:     false,
-		},
-		{
 			name:     "insecure MQTT TLS without TLS warns it is inert",
 			yaml:     minimal + "MQTT_TLS_INSECURE: true\n",
 			wantHint: "MQTT_TLS_INSECURE has no effect",

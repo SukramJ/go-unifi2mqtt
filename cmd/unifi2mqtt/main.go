@@ -115,8 +115,8 @@ func fatalErr(err error) bool {
 
 // supervisedEnv is this daemon's explicit answer to "does something
 // restart me after a clean exit": 1/true or 0/false; unset leaves it to
-// [hapub.DetectSupervised]'s detection (systemd, Kubernetes, a
-// container). Only a supervised daemon honours
+// [hapub.DetectSupervised]'s detection (Kubernetes, a container). A
+// systemd unit with Restart=always sets it. Only a supervised daemon honours
 // `<name>/maintenance/set/restart`.
 const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 
@@ -140,6 +140,7 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 		reports = openReports(logger, capture, &cfgRef, func() string { v, _ := consoleVersion.Load().(string); return v }, heads.Offer)
 	}
 	startup := beginStartup(reports)
+	startup.Identify("config", diag.Machine()...)
 	defer func() { startup.Finish(err) }()
 
 	// A --once run never opens a broker connection, so demanding
@@ -151,13 +152,16 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 	}
 	step := startup.Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger, opts...)
+	if cfg != nil {
+		// Also one that was refused: the error quotes its values.
+		capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+		startup.Identify("config", diag.Identifiers(cfg)...)
+	}
 	step.End(err)
 	if err != nil {
 		return err
 	}
 	cfgRef.Store(cfg)
-	capture.Redactor().AddSecret(diag.Secrets(cfg)...)
-	startup.Identify("config", diag.Identifiers(cfg)...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -226,7 +230,7 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 			classicAttempts.Attempt(diag.Attempt{Subject: diag.ClassicSubject, Step: step, Quiet: true, Identifiers: ids})(cerr)
 		}
 	}
-	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe)
+	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe, capture.Redactor().AddSecret)
 	if err != nil {
 		return err
 	}
@@ -513,6 +517,7 @@ func buildFacade(
 	site model.Site,
 	logger *slog.Logger,
 	observe func(unifi.Capability, error),
+	onSecret func(values ...string),
 ) (*unifi.Facade, error) {
 	var classicClient *classic.Client
 	if cfg.ClassicEnable {
@@ -533,6 +538,7 @@ func buildFacade(
 			Username:  cfg.ClassicUsername,
 			Password:  cfg.ClassicPassword.Reveal(),
 			Logger:    logger,
+			OnSecret:  onSecret,
 		})
 		if err != nil {
 			return nil, err
@@ -734,7 +740,8 @@ func parseMajorMinor(v string) (major, minor int, ok bool) {
 //
 // A missing file is not fatal: the Home Assistant add-on and env-only
 // `docker run` deployments drive every setting through UNIFI_* and ship
-// no file at all. Validation still enforces the required values.
+// no file at all. Validation still enforces the required values; what it
+// refuses is returned with the error, see [config.Load].
 func loadConfig(explicit string, logger *slog.Logger, opts ...config.Option) (*config.Config, error) {
 	env := config.OSEnv{}
 	path := explicit
@@ -746,7 +753,7 @@ func loadConfig(explicit string, logger *slog.Logger, opts ...config.Option) (*c
 	if path == "" {
 		cfg, err := config.Load(strings.NewReader(""), env, opts...)
 		if err != nil {
-			return nil, err
+			return cfg, err
 		}
 		logger.Info("unifi2mqtt.config_loaded", slog.String("path", "(environment only)"))
 		return cfg, nil

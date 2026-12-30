@@ -148,6 +148,30 @@ func TestDeviceProfileOfTheSite(t *testing.T) {
 	}
 }
 
+// Every report the coordinator cuts names the devices, the networks and the
+// SSIDs it knows by then, so that the public variant hides them.
+func TestReportsIdentifyNetworksAndSSIDs(t *testing.T) {
+	h := controlHarness(t, "")
+	st := withReports(t, h)
+	pollAll(t, h)
+	h.c.noteWLANs([]model.WLAN{{ID: "w1", Name: "KimsWLAN"}})
+	h.c.mu.Lock()
+	h.c.networks = []model.Network{{ID: "n1", Name: "KimsNet"}}
+	h.c.mu.Unlock()
+
+	h.c.pollAttempt("static")(errors.New("no answer for KimsWLAN in KimsNet at Gateway"))
+	r := waitReport(t, st, diagreport.KindConnection)
+	issue := r.Issue()
+	for _, n := range []string{"KimsWLAN", "KimsNet", "Gateway"} {
+		if strings.Contains(issue, n) {
+			t.Errorf("the issue carries %q", n)
+		}
+	}
+	if !strings.Contains(issue, "no answer for") {
+		t.Errorf("the error is missing:\n%s", issue)
+	}
+}
+
 // The learn recording follows the polls: a device going offline and a
 // new client are changes.
 func TestWatchFollowsThePolls(t *testing.T) {

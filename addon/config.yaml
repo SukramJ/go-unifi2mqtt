@@ -38,11 +38,12 @@ panel_title: UniFi
 
 # Optional host-port exposure (disabled by default — `null` publishes no port,
 # Ingress stays the primary path). Assign a host port in the add-on's Network
-# tab only when you need to reach :8080 directly.
+# tab only when you need to reach :8080 directly, and set web_user and
+# web_password: without them the page serves Ingress only.
 ports:
   8080/tcp: null
 ports_description:
-  8080/tcp: "Diagnostic web UI (normally reached via Ingress)"
+  8080/tcp: "Diagnostic web UI (normally reached via Ingress; needs web_user and web_password)"
 
 # Soft dependency: use the Supervisor's MQTT broker (core-mosquitto) when present.
 services:
@@ -161,6 +162,10 @@ options:
 
   # --- Misc ---
   web_enable: true
+  # Only to open the page by a mapped port: set both. Ingress then asks for
+  # them too. Without them the page serves Ingress only.
+  web_user: ""
+  web_password: ""
   language: en
   debug: false
 
@@ -217,5 +222,7 @@ schema:
   hass_birth_topic: "str?"
   hass_cleanup: bool
   web_enable: bool
+  web_user: "str?"
+  web_password: "password?"
   language: "list(en|de)"
   debug: bool

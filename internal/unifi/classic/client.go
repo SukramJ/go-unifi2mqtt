@@ -92,6 +92,7 @@ type Client struct {
 	username string
 	password string
 	log      *slog.Logger
+	onSecret func(values ...string)
 
 	// mu guards the session state below. Login is serialised through it
 	// so a burst of concurrent 401s produces one re-login rather than
@@ -124,6 +125,10 @@ type Config struct {
 	Password string
 	// Logger receives diagnostics; nil uses slog.Default().
 	Logger *slog.Logger
+	// OnSecret receives every credential the console hands out, before it is
+	// used or anything can log it: the session's cookies and the CSRF
+	// token. Nil when nobody needs them.
+	OnSecret func(values ...string)
 }
 
 // New builds a Client. Call [Client.Login] before the first data call.
@@ -136,7 +141,12 @@ func New(cfg Config) (*Client, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	onSecret := cfg.OnSecret
+	if onSecret == nil {
+		onSecret = func(...string) {}
+	}
 	return &Client{
+		onSecret: onSecret,
 		tr:       cfg.Transport,
 		username: cfg.Username,
 		password: cfg.Password,
@@ -287,10 +297,14 @@ func (c *Client) storeSession(resp *unifi.ResponseMeta) {
 	if resp == nil {
 		return
 	}
+	for _, ck := range resp.Cookies {
+		c.onSecret(ck.Value)
+	}
 	if resp.URL != nil {
 		c.jar.SetCookies(resp.URL, resp.Cookies)
 	}
-	if token := csrfToken(resp); token != "" {
+	if token := csrfToken(resp); token != "" && token != c.csrf {
+		c.onSecret(token)
 		c.csrf = token
 	}
 }

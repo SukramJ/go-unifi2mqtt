@@ -499,7 +499,7 @@ two on one broker need one renamed.
 | `unifi/info`                | ✅     | JSON (spec §6): `name` `go-unifi2mqtt`, `version`, `spec`, `go`, `host`, `pid`, `started`, `maintenance`, plus `site`, `site_id`, `application_version`, `console_host` | `unifi/bridge/info` |
 | `unifi/status/bridge/error` | ❌     | status object, `val` = `{"loop","error"}`: a non-fatal poll error | `unifi/bridge/error` |
 | `unifi/maintenance/set/loglevel` | — (in) | `error` \| `warn` \| `info` \| `debug`, not persisted | — |
-| `unifi/maintenance/set/restart`  | — (in) | any: graceful stop, `connected` 0, exit 0 — only when supervised (`UNIFI_SUPERVISED`, else systemd/Kubernetes/container detection) | — |
+| `unifi/maintenance/set/restart`  | — (in) | any: graceful stop, `connected` 0, exit 0 — only when supervised (`UNIFI_SUPERVISED`, else Kubernetes/container detection) | — |
 | `unifi/maintenance/stats`   | ✅     | process statistics every `MQTT_STATS_INTERVAL` s (0 = off) | — |
 
 `connected` and `info` deliberately live **under our own name**, not under
@@ -1093,7 +1093,8 @@ permanently.
   can restart devices. That is inherent — the control belongs in the broker
   ACL, and the README says so.
 - **Web UI binds to `127.0.0.1` by default** with optional basic auth. The
-  add-on binds `0.0.0.0` but is only reachable through the Ingress proxy.
+  add-on binds `0.0.0.0` and serves the Ingress proxy only
+  (`WEB_ALLOWED_PEERS`), unless a user and a password are set.
 - **The container runs as `nonroot`** in the distroless image.
 - CodeQL runs in CI, `gosec` as part of `make lint`, `govulncheck` via
   `make vuln`.

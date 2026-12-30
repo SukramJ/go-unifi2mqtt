@@ -211,7 +211,15 @@ CONTROLS:
 WEB_ENABLE: false # Enable the embedded web UI
 WEB_BIND: 127.0.0.1:8080 # Listen address host:port (0.0.0.0:8080 for LAN access)
 WEB_USER: "" # HTTP Basic auth user (empty user + password disables auth)
-WEB_PASSWORD: "" # (override: env UNIFI_WEB_PASSWORD)
+WEB_PASSWORD: "" # (override: env UNIFI_WEB_PASSWORD); set both or neither
+# Needed only when the page is opened by a name (http://nas.local:8080) or
+# through a reverse proxy, without the credentials above. As env variables the
+# three lists are comma-separated.
+WEB_ALLOWED_HOSTS: [] # Names the page is opened by, without port, e.g. [nas.local]
+WEB_TRUSTED_PROXIES: [] # Addresses or CIDR prefixes of proxies that sign their users in; they may name any host
+# Addresses or CIDR prefixes that may connect at all; empty = every address.
+# List 127.0.0.0/8 too when something on the same host asks the page.
+WEB_ALLOWED_PEERS: []
 
 # ---------------------------------------------------------------------------
 # General

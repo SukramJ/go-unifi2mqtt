@@ -265,9 +265,12 @@ unifi/maintenance/report         {"id":…,"kind":…,"outcome":…,"code":…,"
 
 `restart` exits cleanly and relies on something starting the daemon
 again, so it is honoured only when the daemon knows it is supervised:
-`UNIFI_SUPERVISED=1` (or `0` to refuse), otherwise detected — systemd,
-Kubernetes, a container. A container without a restart policy is
-detected as supervised too, and a restart then stops it for good; set
+`UNIFI_SUPERVISED=1` (or `0` to refuse), otherwise detected —
+Kubernetes, a container. A systemd unit has to say so: give it
+`Restart=always` (`on-failure` does not start a process again after a
+clean exit) and `Environment=UNIFI_SUPERVISED=1`, or the restart is
+refused. A container without a restart policy is
+detected as supervised, and a restart then stops it for good; set
 `UNIFI_SUPERVISED=0` there. A `restart` within 30 seconds of the
 daemon's start is refused too (logged as
 `publisher.maintenance.restart_refused`), so a repeated or retained
@@ -334,7 +337,23 @@ over Server-Sent Events, in German or English, light or dark. In the
 Home Assistant add-on it is the sidebar panel.
 
 It binds to `127.0.0.1:8080` by default. Set `WEB_USER` and
-`WEB_PASSWORD` before binding it anywhere else.
+`WEB_PASSWORD` (both or neither) before binding it anywhere else.
+
+Without these credentials the page answers requests for its IP address,
+`localhost` and the name in `WEB_BIND`, and any other name gets a `403`.
+Opened by a name (`http://nas.local:8080`) or through a reverse proxy
+without credentials it needs one of these lists (env: comma-separated):
+
+| Key | Holds |
+|---|---|
+| `WEB_ALLOWED_HOSTS` | the names the page is opened by, without port |
+| `WEB_TRUSTED_PROXIES` | addresses or CIDR prefixes of proxies that sign their users in and pass the browser's `Host` header on; they may name any host |
+| `WEB_ALLOWED_PEERS` | addresses or CIDR prefixes that may connect at all, with and without credentials; empty means every address |
+
+`WEB_ALLOWED_PEERS` includes loopback only when it is listed: add
+`127.0.0.0/8` when something on the same host or in the same container asks
+the page. The Home Assistant add-on sets the last two itself: its page
+serves Ingress only, unless `web_user` and `web_password` are set.
 
 ## Diagnostic reports
 
@@ -348,8 +367,9 @@ into a diagnosis with who acts and what to try. The web UI lists the
 reports under **Diagnostics**; "Open issue" opens the bug form prefilled
 and copies the report for pasting. No variant carries the API key or a
 password — they are masked on the console log too; the public one also
-hashes the console's host, the site and the devices' MACs, names and
-addresses.
+hashes the console's and the broker's host, the logins, the site, the
+networks and SSIDs, this computer's name and home directory, and the
+devices' MACs, names and addresses.
 
 For a device with missing or wrong values, **Create device profile**
 covers the whole site: every adopted device with its type, features,
