@@ -33,6 +33,14 @@ configuration:
       Off by default because consoles present a self-signed certificate
       on their LAN address. Turn it on if you reach the console through
       a hostname with a trusted certificate.
+  unifi_ca_file:
+    name: Console CA file
+    description: >-
+      PEM file with the console's certificate or the CA that signed it,
+      e.g. /ssl/unifi-ca.pem or a file under /share. Setting it turns
+      verification on, even if the switch above is off. The console
+      address must then be a name or IP address the certificate carries.
+      Leave empty to let the switch above decide.
 
   classic_enable:
     name: Enable the classic API

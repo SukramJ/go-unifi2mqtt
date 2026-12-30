@@ -19,6 +19,10 @@ export UNIFI_PORT="$(bashio::config 'unifi_port')"
 export UNIFI_API_KEY="$(bashio::config 'unifi_api_key')"
 export UNIFI_SITE="$(bashio::config 'unifi_site')"
 export UNIFI_VERIFY_TLS="$(bashio::config 'unifi_verify_tls')"
+# A CA file turns verification on by itself, whatever unifi_verify_tls says.
+if bashio::config.has_value 'unifi_ca_file'; then
+  export UNIFI_CA_FILE="$(bashio::config 'unifi_ca_file')"
+fi
 
 # --- Classic API fallback (optional; needed for site health, client
 #     blocking and WLAN toggles the official API does not expose) ---

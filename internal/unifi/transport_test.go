@@ -453,12 +453,17 @@ func TestCAFileErrors(t *testing.T) {
 	}
 
 	// The file alone asks for verification, so it has to be usable then
-	// too.
-	if _, err := unifi.NewTransport(unifi.TransportConfig{
-		BaseURL: "https://example.invalid", VerifyTLS: false,
-		CAFile: filepath.Join(t.TempDir(), "missing.pem"),
-	}); err == nil {
-		t.Error("NewTransport accepted a missing CA file without VerifyTLS")
+	// too. The message is all an operator sees of it: it names the setting
+	// and the file.
+	missing := filepath.Join(t.TempDir(), "missing.pem")
+	_, err = unifi.NewTransport(unifi.TransportConfig{
+		BaseURL: "https://example.invalid", VerifyTLS: false, CAFile: missing,
+	})
+	if err == nil {
+		t.Fatal("NewTransport accepted a missing CA file without VerifyTLS")
+	}
+	if !strings.Contains(err.Error(), "CA_FILE") || !strings.Contains(err.Error(), missing) {
+		t.Errorf("error %q does not name CA_FILE and %s", err, missing)
 	}
 }
 

@@ -32,6 +32,15 @@ configuration:
       Standardmäßig aus, weil Konsolen auf ihrer LAN-Adresse ein
       selbstsigniertes Zertifikat ausliefern. Einschalten, wenn du die
       Konsole über einen Hostnamen mit gültigem Zertifikat erreichst.
+  unifi_ca_file:
+    name: CA-Datei der Konsole
+    description: >-
+      PEM-Datei mit dem Zertifikat der Konsole oder der CA, die es
+      signiert hat, z. B. /ssl/unifi-ca.pem oder eine Datei unter /share.
+      Ist sie gesetzt, wird das Zertifikat geprüft, auch wenn der Schalter
+      oben aus ist. Die Adresse der Konsole muss dann ein Name oder eine
+      IP-Adresse sein, die im Zertifikat steht. Leer lassen, damit der
+      Schalter oben entscheidet.
 
   classic_enable:
     name: Klassische API aktivieren

@@ -51,6 +51,22 @@ hierarchy: gateway → switch → access point → client.
 | `unifi_api_key` | — | Integration API key. Required. |
 | `unifi_site` | `default` | Site to bridge. |
 | `unifi_verify_tls` | `false` | Verify the console's certificate. Off by default because consoles present a self-signed certificate on their LAN address. If you reach the console through a hostname with a trusted certificate, turn this on. |
+| `unifi_ca_file` | *(empty)* | PEM file with the console's certificate or the CA that signed it, e.g. `/ssl/unifi-ca.pem`. **Turns verification on, whatever `unifi_verify_tls` says.** Empty: `unifi_verify_tls` decides. See [TLS to the console](#tls-to-the-console). |
+
+#### TLS to the console
+
+The add-on can read Home Assistant's `/ssl` and `/share` folders
+(read-only), so a file placed there can be named in `unifi_ca_file`. It is
+trusted in addition to the system's certificate authorities, for the
+official and the classic API alike.
+
+With `unifi_ca_file` set, `unifi_host` must be a name or IP address the
+certificate carries as a subject alternative name; otherwise the console's
+certificate is refused and the add-on does not start. A wrong path or a
+file without a certificate stops the add-on at start too, with `CA_FILE`
+and the file named in the log. (`CA_FILE`, `VERIFY_TLS` and `HOST` in the
+log and in reports are the options `unifi_ca_file`, `unifi_verify_tls` and
+`unifi_host`.)
 
 ### Classic API fallback
 
@@ -266,8 +282,11 @@ repeated after 15 minutes at the earliest and later every 6 hours, because
 UniFi OS locks an account after too many failed logins. After you corrected
 the account, restart the add-on to log in at once.
 
-**TLS errors** — leave `unifi_verify_tls` off for a console reached by
-IP; it presents a self-signed certificate.
+**TLS errors** — the console's certificate was refused. Either name the
+console's certificate in `unifi_ca_file` and set `unifi_host` to a name or
+address it carries, or turn `unifi_verify_tls` off **and** leave
+`unifi_ca_file` empty to connect without verification. See
+[TLS to the console](#tls-to-the-console).
 
 **No entities appear** — check that `hass_enable` is on, the MQTT
 integration is configured, and the log shows a successful broker

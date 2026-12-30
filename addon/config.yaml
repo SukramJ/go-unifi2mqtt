@@ -49,8 +49,8 @@ ports_description:
 services:
   - mqtt:want
 
-# Read-only access to Home Assistant's certificate folders, so mqtt_tls_ca
-# can name a CA bundle such as /ssl/ca.crt or /share/mqtt-ca.pem.
+# Read-only access to Home Assistant's certificate folders, so unifi_ca_file
+# and mqtt_tls_ca can name a file such as /ssl/ca.crt or /share/mqtt-ca.pem.
 map:
   - ssl:ro
   - share:ro
@@ -69,6 +69,11 @@ options:
   # verification is off by default. Turn it on (and supply a trusted cert)
   # when you reach the console through a properly certified hostname.
   unifi_verify_tls: false
+  # PEM file with the console's certificate or the CA that signed it (e.g.
+  # /ssl/unifi-ca.pem), trusted in addition to the system roots. Setting it
+  # turns verification on, also with unifi_verify_tls off. unifi_host must
+  # then be a name or address the certificate carries.
+  unifi_ca_file: ""
 
   # --- Classic API fallback ---
   # The official Integration API exposes no site health, no client blocking
@@ -175,6 +180,7 @@ schema:
   unifi_api_key: password
   unifi_site: str
   unifi_verify_tls: bool
+  unifi_ca_file: "str?"
   classic_enable: bool
   classic_username: "str?"
   classic_password: "password?"
