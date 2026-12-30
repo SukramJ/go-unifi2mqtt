@@ -436,6 +436,8 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		Body:   body,
 		Header: header,
 		Out:    out,
+		// This API has no pages: a list comes whole.
+		MaxBytes: unifi.MaxListBytes,
 	})
 	if err != nil {
 		return session, err

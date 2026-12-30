@@ -1,3 +1,13 @@
+# [Unreleased]
+
+## Changed
+
+- **Responses of the console have a size limit**: 8 MiB per response, 64 MiB
+  for the lists of the classic API, counted after decompression. A larger one
+  is an error of that poll.
+
+## Fixed
+
 # Version 3.6.0 (2026-12-30)
 
 ## Added

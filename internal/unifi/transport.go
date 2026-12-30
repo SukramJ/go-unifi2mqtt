@@ -36,6 +36,23 @@ import (
 // otherwise land megabytes of markup in a log line.
 const maxErrorBodyBytes = 8 << 10
 
+// How much of one response is read, counted after decompression, because
+// that is what lands in memory.
+//
+// MaxResponseBytes is the limit of a request that names none. The largest
+// answer of the Integration API is a page of 200 objects, and the largest
+// object among its fixtures has 1.2 KB: this leaves 40 KB for each.
+//
+// MaxListBytes is for the classic API's lists, which come in one piece
+// whatever the size of the site. It leaves 3 KB for each of 20,000
+// clients, the most the Integration API client reads of one list, or
+// 64 KB for each of 1,000 devices. How large the classic API's records
+// get is not recorded in this repository.
+const (
+	MaxResponseBytes = 8 << 20
+	MaxListBytes     = 64 << 20
+)
+
 // Doer is the subset of *http.Client the transport uses, so tests can
 // inject a stub without spinning up a server.
 type Doer interface {
@@ -161,6 +178,9 @@ type Request struct {
 	// the request. For a login the repetition is one more attempt on an
 	// account the console is about to lock.
 	NoRateLimitRetry bool
+	// MaxBytes bounds the decompressed response; zero is
+	// [MaxResponseBytes].
+	MaxBytes int64
 }
 
 // BaseURL returns the console origin this transport talks to.
@@ -229,6 +249,9 @@ func retryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	if errors.Is(err, ErrResponseTooLarge) {
+		return false
+	}
 	if apiErr, ok := errors.AsType[*APIError](err); ok {
 		return apiErr.Retryable()
 	}
@@ -279,6 +302,13 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 		// strip it down to the underlying cause before it reaches a log.
 		return nil, fmt.Errorf("unifi: %s %s: %w", req.Method, req.Path, unwrapURLError(err))
 	}
+	limit := req.MaxBytes
+	if limit <= 0 {
+		limit = MaxResponseBytes
+	}
+	// Over the decompressed body, and for the rest that is read only to
+	// keep the connection as well.
+	resp.Body = http.MaxBytesReader(nil, resp.Body, limit)
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
@@ -289,6 +319,9 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 	}
 	if req.Out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(req.Out); err != nil {
+			if _, over := errors.AsType[*http.MaxBytesError](err); over {
+				err = fmt.Errorf("%w %d bytes", ErrResponseTooLarge, limit)
+			}
 			return nil, fmt.Errorf("unifi: %s %s: decode response: %w", req.Method, req.Path, &DecodeError{Err: err})
 		}
 	}

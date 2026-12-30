@@ -38,6 +38,10 @@ var (
 	// still limiting after the advertised wait.
 	ErrRateLimited = errors.New("unifi: rate limited")
 
+	// ErrResponseTooLarge reports a response beyond [Request.MaxBytes].
+	// The size follows it in the text. It is not asked for again.
+	ErrResponseTooLarge = errors.New("the response is larger than")
+
 	// ErrCapabilityUnavailable reports a call that needs the classic API
 	// layer while it is disabled or unhealthy. The coordinator queries
 	// Facade.Has before building discovery so this stays rare, but a
