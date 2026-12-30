@@ -320,6 +320,10 @@ func TestSuccessfulCommandTriggersRefresh(t *testing.T) {
 	t.Parallel()
 
 	h := controlHarness(t, "")
+	withClients(t, h)
+	if err := h.c.refreshClients(t.Context()); err != nil {
+		t.Fatalf("refreshClients: %v", err)
+	}
 	runCommands(t, h.c)
 
 	deliver(h.c, "unifi/set/default/client/00005e005310/blocked", "ON", false)
@@ -581,5 +585,80 @@ func TestCommandTimeoutStaysInRange(t *testing.T) {
 		if got := commandTimeout(cfg); got != tt.want {
 			t.Errorf("HTTP_TIMEOUT %d, HTTP_RETRIES %d: %v, want %v", tt.timeout, tt.retries, got, tt.want)
 		}
+	}
+}
+
+// A command reaches the console only for an object this bridge publishes:
+// a client the filters leave out, a port without a button and an SSID the
+// console never listed are none of them.
+func TestCommandsNeedAPublishedObject(t *testing.T) {
+	t.Parallel()
+
+	h := controlHarness(t, "")
+	h.c.cfg.Clients.ExcludeMACs = []string{"00:00:5e:00:53:11"}
+	withClients(t, h)
+	if err := h.c.refreshClients(t.Context()); err != nil {
+		t.Fatalf("refreshClients: %v", err)
+	}
+	runCommands(t, h.c)
+
+	// The commands run one after the other, so whatever arrives before the
+	// last one is a command that should not have.
+	last := func() {
+		t.Helper()
+		deliver(h.c, "unifi/set/default/device/00005e005302/cmd/restart", "PRESS", false)
+	}
+	for _, topic := range []string{
+		"client/00005e005311/blocked",
+		"client/aabbccddeeff/blocked",
+		"client/aabbccddeeff/cmd/authorize",
+		"device/aabbccddeeff/cmd/locate",
+		"device/aabbccddeeff/cmd/restart",
+		"device/00005e005302/port/99/cmd/power_cycle",
+		"device/00005e005302/port/25/cmd/power_cycle", // no PoE
+		"wlan/wlan-3/enabled",
+		"wlan/../enabled",
+		"wlan/..%2Fwlan-1/enabled",
+		"wlan/wlan-1?x=1/enabled",
+	} {
+		deliver(h.c, "unifi/set/default/"+topic, "ON", false)
+		last()
+		if got := waitForCall(t, h); got.kind != "restart" {
+			t.Errorf("%s reached the console: %+v", topic, got)
+			waitForCall(t, h)
+		}
+	}
+
+	for topic, want := range map[string]actuatorCall{
+		"client/00005e005310/blocked":                {kind: "block", mac: "00005e005310", on: true},
+		"device/00005e005302/port/1/cmd/power_cycle": {kind: "power_cycle", id: "id-sw", portIdx: 1},
+		"wlan/wlan-1/enabled":                        {kind: "wlan", id: "wlan-1", on: true},
+	} {
+		deliver(h.c, "unifi/set/default/"+topic, "ON", false)
+		if got := waitForCall(t, h); got != want {
+			t.Errorf("%s: got %+v, want %+v", topic, got, want)
+		}
+	}
+}
+
+// The topic carries an SSID's id in the spelling MQTT allows; the console
+// gets its own.
+func TestWLANCommandUsesTheConsolesID(t *testing.T) {
+	t.Parallel()
+
+	h := controlHarness(t, "")
+	h.src.mu.Lock()
+	h.src.wlans = []model.WLAN{{ID: "a/1", Name: "A"}, {ID: "b/1", Name: "B"}, {ID: "b+1", Name: "C"}}
+	h.src.mu.Unlock()
+	if err := h.c.refreshStatic(t.Context()); err != nil {
+		t.Fatalf("refreshStatic: %v", err)
+	}
+	runCommands(t, h.c)
+
+	// Two SSIDs share this topic: neither is switched.
+	deliver(h.c, "unifi/set/default/wlan/b_1/enabled", "ON", false)
+	deliver(h.c, "unifi/set/default/wlan/a_1/enabled", "ON", false)
+	if got, want := waitForCall(t, h), (actuatorCall{kind: "wlan", id: "a/1", on: true}); got != want {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

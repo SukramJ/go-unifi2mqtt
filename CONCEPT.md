@@ -1097,7 +1097,8 @@ permanently.
   URL including its query.
 - **Command topics carry no authorisation:** whoever may write to the broker
   can restart devices. That is inherent — the control belongs in the broker
-  ACL, and the README says so.
+  ACL, and the README says so. A command reaches only objects the bridge has
+  published since its start, so a client the filters leave out is out of reach.
 - **Web UI binds to `127.0.0.1` by default** with optional basic auth. The
   add-on binds `0.0.0.0` and serves the Ingress proxy only
   (`WEB_ALLOWED_PEERS`), unless a user and a password are set.

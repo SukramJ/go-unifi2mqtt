@@ -14,6 +14,13 @@
   off, its default. **What to do** if the bridge no longer connects: name the
   console's certificate in `CA_FILE` and set `HOST` to a name or address it
   carries, or remove `CA_FILE`.
+- **A command has to name something the bridge publishes**: block and
+  authorize a client that passed the filters since the start, locate and
+  restart a device of the site, power-cycle one of its PoE ports, switch an
+  SSID of the console's catalogue. Anything else is refused as
+  `command-target-unknown`. **What to know:** the console lists connected
+  clients only, so a client that is blocked while the bridge restarts can
+  afterwards be unblocked only on the console.
 
 ## Fixed
 
@@ -21,6 +28,8 @@
   locate a device, switch an SSID): the console reports it in the body of a
   200, which was not read. An expired session is renewed and the command sent
   once more; any other refusal is logged and reported as `command-refused`.
+- Ids are escaped in every request path, and a request whose path has an empty
+  or a dot segment is not sent.
 
 # Version 3.6.0 (2026-12-30)
 

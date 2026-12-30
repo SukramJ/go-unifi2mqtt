@@ -191,6 +191,12 @@ unifi/set/<site>/client/<mac>/cmd/authorize           ← {} or {"minutes":60}
 unifi/set/<site>/wlan/<id>/enabled                    ← true | false
 ```
 
+A command has to name an object the bridge has published since its start: a
+device of the site, a PoE port of it, an SSID of the console's catalogue, or a
+client that passed the filters. Anything else is refused. The console lists
+connected clients only, so a client that is blocked while the bridge restarts
+can afterwards be unblocked only on the console.
+
 `bridge` sits beside the sites as a literal item, so a site whose
 reference is `bridge`, `alarm`, `security`, `system` or one of the
 function names (`connected`, `status`, `set`, `get`, `info`, `meta`,
@@ -404,7 +410,7 @@ they stay in memory. In a container, mount a volume and set
 | `console-version-untested` | you | UniFi Network is older than the verified 10.5 (the start succeeds) |
 | `classic-login-failed`, `classic-2fa-required` | you | the classic layer could not log in |
 | `capability-unavailable` | you | a command needs the classic layer, which is off or degraded |
-| `command-target-unknown` | you | a command names a device or client not in the last poll |
+| `command-target-unknown` | you | a command names a device, port, client or SSID the bridge has not published since its start |
 | `command-refused` | console | the console refused a command (its answer is in the report) |
 | `command-queue-full` | you | too many commands at once |
 | `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |

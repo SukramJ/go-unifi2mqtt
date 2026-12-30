@@ -55,9 +55,9 @@ const (
 	ClassicSubject = "classic"
 )
 
-// ErrTargetUnknown classes a command whose device or client is not in
-// the current poll.
-var ErrTargetUnknown = errors.New("command target not in the current poll")
+// ErrTargetUnknown classes a command whose device, port, client or SSID the
+// bridge does not publish.
+var ErrTargetUnknown = errors.New("command target not published")
 
 // marked is err with a class and its own text.
 type marked struct{ class, err error }

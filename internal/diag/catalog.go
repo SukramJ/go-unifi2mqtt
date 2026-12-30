@@ -53,8 +53,8 @@ const (
 	// CodeCapabilityUnavailable: a command needs the classic layer, which
 	// is off or degraded.
 	CodeCapabilityUnavailable diagreport.Code = "capability-unavailable"
-	// CodeCommandTargetUnknown: a command names a device or client that is
-	// not in the current poll.
+	// CodeCommandTargetUnknown: a command names a device, port, client or
+	// SSID the bridge has not published in this run.
 	CodeCommandTargetUnknown diagreport.Code = "command-target-unknown"
 	// CodeCommandRefused: the console refused the command (4xx, or an
 	// error in the body of a 200).
@@ -119,7 +119,7 @@ func Catalog() diagreport.Catalog {
 		{Code: CodeClassicLoginFailed, Responsibility: diagreport.ResponsibilityUser, Summary: "The classic layer could not log in; site health, client details, PoE wattage and its controls are unavailable.", Steps: []diagreport.Guide{classicAcc}},
 		{Code: CodeClassic2FA, Responsibility: diagreport.ResponsibilityUser, Summary: "The classic layer's account requires two-factor authentication.", Steps: []diagreport.Guide{classic2FA}},
 		{Code: CodeCapabilityUnavailable, Responsibility: diagreport.ResponsibilityUser, Summary: "The command needs the classic layer, which is off or degraded.", Steps: []diagreport.Guide{classicOn}},
-		{Code: CodeCommandTargetUnknown, Responsibility: diagreport.ResponsibilityUser, Summary: "The command names a device or client the console did not report in the last poll.", Steps: []diagreport.Guide{waitPoll}},
+		{Code: CodeCommandTargetUnknown, Responsibility: diagreport.ResponsibilityUser, Summary: "The command names a device, port, client or SSID this bridge does not publish.", Steps: []diagreport.Guide{waitPoll}},
 		{Code: CodeCommandRefused, Responsibility: diagreport.ResponsibilityDevice, Summary: "The console refused the command.", Steps: []diagreport.Guide{cmdTarget, issue}},
 		{Code: CodeCommandQueueFull, Responsibility: diagreport.ResponsibilityUser, Summary: "More commands arrived than the bridge can queue; some were dropped.", Steps: []diagreport.Guide{slowDown}},
 	} {
