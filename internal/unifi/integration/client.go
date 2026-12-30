@@ -220,6 +220,7 @@ func (c *Client) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 				c.log.Warn("integration.device_detail_failed",
 					slog.String("device", devices[i].Name),
 					slog.String("err", err.Error()))
+				devices[i].DetailsMissing = true
 				return nil
 			}
 			// Everything comes from the richer payload except what the

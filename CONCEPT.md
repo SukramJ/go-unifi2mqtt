@@ -802,7 +802,14 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
 
   *Within a run*, the coordinator remembers which `config` topics each object
   published and clears (empty retained message) those whose object
-  disappeared — a device removed from the site, a port that vanished.
+  disappeared — a device removed from the site, a port that vanished. A
+  device is removed when three device polls in a row did not list it and two
+  `REFRESH_DEVICES` have passed since the first of them. A list without any
+  device removes nothing and does not count: it is far more often a permission
+  problem than an empty site. So the last device of a site keeps its entities
+  until its configs are cleared by hand. A device that is new or back is
+  announced at once. Ports and radios of a device whose detail request failed
+  stay.
 
   *Across runs*, that memory does not exist. A config written by an earlier
   version under a different key, by a device unplugged while the daemon was

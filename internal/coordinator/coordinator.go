@@ -183,6 +183,11 @@ type Coordinator struct {
 	// seen tracks which devices have been published, so one that
 	// disappears can have its topics cleared instead of lingering.
 	seen map[model.MAC]bool
+	// missing counts, per device in seen, the device polls in a row that
+	// did not list it; see [Coordinator.sweepDevices].
+	missing map[model.MAC]absence
+	// listEmpty records that the last device poll listed no device.
+	listEmpty bool
 	// announced maps a device to the discovery config topics it created,
 	// which is what makes removing its entities possible when it
 	// disappears or loses a port.
@@ -344,6 +349,7 @@ func New(d Deps) *Coordinator {
 		pub:               newPublisher(d.MQTT, commandFilters(topics), d.Clock, log),
 		details:           make(map[model.MAC]model.Device),
 		seen:              make(map[model.MAC]bool),
+		missing:           make(map[model.MAC]absence),
 		announced:         make(map[model.MAC][]string),
 		announcedClients:  make(map[string][]string),
 		clients:           make(map[string]clientState),
@@ -875,19 +881,37 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 		return fmt.Errorf("wlans: %w", err)
 	}
 
+	c.mu.Lock()
 	details := make(map[model.MAC]model.Device, len(devices))
-	byID := make(map[string]model.MAC, len(devices))
 	for i := range devices {
-		if devices[i].MAC.IsZero() {
+		d := &devices[i]
+		if d.MAC.IsZero() {
 			continue
 		}
-		details[devices[i].MAC] = devices[i]
-		if devices[i].ID != "" {
-			byID[devices[i].ID] = devices[i].MAC
+		// Unknown is not gone: without this one failed request would take
+		// the entities of every port and radio away.
+		if last, ok := c.details[d.MAC]; ok && d.DetailsMissing {
+			d.Ports, d.Radios = last.Ports, last.Radios
+			d.UplinkID, d.UplinkMAC = last.UplinkID, last.UplinkMAC
+		}
+		details[d.MAC] = *d
+	}
+	// Whether a device is gone is decided in one place, by the device
+	// polls; until then its details stay, as its entities do.
+	for mac := range c.seen {
+		if _, listed := details[mac]; listed {
+			continue
+		}
+		if last, ok := c.details[mac]; ok {
+			details[mac] = last
 		}
 	}
-
-	c.mu.Lock()
+	byID := make(map[string]model.MAC, len(details))
+	for mac := range details {
+		if id := details[mac].ID; id != "" {
+			byID[id] = mac
+		}
+	}
 	c.details = details
 	c.networks = networks
 	c.deviceIDToMAC = byID
@@ -992,27 +1016,83 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 	return nil
 }
 
-// sweepDevices drops the change-detection memory for devices that are
-// no longer reported, so one that returns republishes its full state
-// instead of being suppressed against a stale memory.
+// A device counts as gone when goneAfterPolls device polls in a row did not
+// list it and goneAfterIntervals times REFRESH_DEVICES have passed since
+// the first of them. The time is there because a command pulls a poll
+// forward: three polls can come within seconds.
+const (
+	goneAfterPolls     = 3
+	goneAfterIntervals = 2
+)
+
+// absence is how long the device list has been without a device.
+type absence struct {
+	polls int
+	since time.Time
+}
+
+// sweepDevices takes the devices away that are gone: their entities, and
+// the change-detection memory, so one that returns republishes its full
+// state instead of being suppressed against a stale memory.
+//
+// One list without a device proves nothing; the rule is at
+// [goneAfterPolls]. A list without any device never counts: it is far more
+// often a permission problem than an empty site, and reading it as truth
+// would delete every device entity with its history.
 //
 // The retained state topics are left in place; [Coordinator.forgetDiscovery]
 // clears the config topics that created the entities.
 func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bool) {
 	c.mu.Lock()
+	wasEmpty := c.listEmpty
+	c.listEmpty = len(present) == 0
+	if c.listEmpty {
+		known := len(c.seen)
+		c.mu.Unlock()
+		if known > 0 && !wasEmpty {
+			c.log.Warn("coordinator.device_list_empty",
+				slog.Int("known", known),
+				slog.String("effect", "the console lists no device; the known ones keep their entities"),
+				slog.String("hint", "check the permissions of the API key's admin"))
+		}
+		return
+	}
+
+	now := time.Now()
 	var gone []model.MAC
 	for mac := range c.seen {
-		if !present[mac] {
+		if present[mac] {
+			delete(c.missing, mac)
+			continue
+		}
+		m := c.missing[mac]
+		if m.polls == 0 {
+			m.since = now
+		}
+		m.polls++
+		c.missing[mac] = m
+		if m.polls >= goneAfterPolls && now.Sub(m.since) >= goneAfterIntervals*c.cfg.RefreshDevicesDuration() {
 			gone = append(gone, mac)
 		}
 	}
 	for _, mac := range gone {
 		delete(c.seen, mac)
+		delete(c.missing, mac)
 	}
+	unannounced := false
 	for mac := range present {
+		if _, detailed := c.details[mac]; !detailed && !c.seen[mac] {
+			unannounced = true
+		}
 		c.seen[mac] = true
 	}
 	c.mu.Unlock()
+
+	if unannounced {
+		// A device that is new or back gets its entities from the static
+		// loop, whose own turn may be an hour away.
+		c.nudge(c.nudgeStatic)
+	}
 
 	for _, mac := range gone {
 		dropped := c.pub.forget(c.topics.devicePrefix(mac))

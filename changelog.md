@@ -21,6 +21,12 @@
   `command-target-unknown`. **What to know:** the console lists connected
   clients only, so a client that is blocked while the bridge restarts can
   afterwards be unblocked only on the console.
+- **A device keeps its entities through a list that lacks it once**: they are
+  removed when three device polls in a row did not list the device and two
+  `REFRESH_DEVICES` have passed (three minutes with the defaults). A list
+  without any device removes nothing; the log says
+  `coordinator.device_list_empty`. A device that is new or back gets its
+  entities at once instead of within the hour.
 
 ## Fixed
 
@@ -30,6 +36,8 @@
   once more; any other refusal is logged and reported as `command-refused`.
 - Ids are escaped in every request path, and a request whose path has an empty
   or a dot segment is not sent.
+- A device whose detail request failed keeps the entities of its ports and
+  radios.
 
 # Version 3.6.0 (2026-12-30)
 

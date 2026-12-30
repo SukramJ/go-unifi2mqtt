@@ -1074,4 +1074,7 @@ func TestDeviceDetailFailureKeepsOverview(t *testing.T) {
 	if !devices[1].UpdateAvail || devices[1].Firmware != "7.0.25" {
 		t.Error("overview data was lost when the detail call failed")
 	}
+	if !devices[1].DetailsMissing {
+		t.Error("nothing says that the ports are unknown rather than absent")
+	}
 }

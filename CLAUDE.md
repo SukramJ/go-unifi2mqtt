@@ -426,7 +426,9 @@ doubling.
   `internal/coordinator/reconcile.go` gates per class and treats a
   device poll returning zero devices as *not* ready — an empty list is
   usually a permission problem, and reading it as truth deletes every
-  device entity with its history.
+  device entity with its history. For the same reason `sweepDevices`
+  ignores an empty list and removes a device only after three polls in a
+  row without it.
 - **Never rebuild a topic in a second place.** `internal/hass` receives
   the topic layout through the `Topics` interface rather than
   reconstructing it from config. Two copies drifting apart produce

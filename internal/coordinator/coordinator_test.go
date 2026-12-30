@@ -719,45 +719,45 @@ func TestWLANPublication(t *testing.T) {
 func TestRemovedDeviceForgetsItsTopics(t *testing.T) {
 	t.Parallel()
 
-	h := newHarness(t, nil)
-	if err := h.c.refreshStatic(t.Context()); err != nil {
-		t.Fatalf("refreshStatic: %v", err)
-	}
-	if err := h.c.refreshDevices(t.Context()); err != nil {
-		t.Fatalf("refreshDevices: %v", err)
-	}
-
-	prefix := "unifi/status/default/device/00005e005303/"
-	if len(h.c.pub.knownTopics()) == 0 {
-		t.Fatal("nothing was remembered")
-	}
-
-	// The AP is removed from the site.
-	h.src.mu.Lock()
-	h.src.devices = h.src.devices[:2]
-	h.src.mu.Unlock()
-
-	if err := h.c.refreshDevices(t.Context()); err != nil {
-		t.Fatalf("refreshDevices: %v", err)
-	}
-	for _, topic := range h.c.pub.knownTopics() {
-		if strings.HasPrefix(topic, prefix) {
-			t.Errorf("topic %s is still remembered after the device disappeared", topic)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, nil)
+		if err := h.c.refreshStatic(t.Context()); err != nil {
+			t.Fatalf("refreshStatic: %v", err)
 		}
-	}
+		if err := h.c.refreshDevices(t.Context()); err != nil {
+			t.Fatalf("refreshDevices: %v", err)
+		}
 
-	// It comes back: every value must be republished, not suppressed.
-	h.src.mu.Lock()
-	h.src.devices = sampleDevices()
-	h.src.mu.Unlock()
+		prefix := "unifi/status/default/device/00005e005303/"
+		if len(h.c.pub.knownTopics()) == 0 {
+			t.Fatal("nothing was remembered")
+		}
 
-	h.broker.reset()
-	if err := h.c.refreshDevices(t.Context()); err != nil {
-		t.Fatalf("refreshDevices: %v", err)
-	}
-	if got := h.broker.topicsWithPrefix(prefix); len(got) == 0 {
-		t.Error("a returning device published nothing — its memory was not cleared")
-	}
+		// The AP is removed from the site.
+		h.src.mu.Lock()
+		h.src.devices = h.src.devices[:2]
+		h.src.mu.Unlock()
+
+		h.pollDevicesUntilGone(t)
+		for _, topic := range h.c.pub.knownTopics() {
+			if strings.HasPrefix(topic, prefix) {
+				t.Errorf("topic %s is still remembered after the device disappeared", topic)
+			}
+		}
+
+		// It comes back: every value must be republished, not suppressed.
+		h.src.mu.Lock()
+		h.src.devices = sampleDevices()
+		h.src.mu.Unlock()
+
+		h.broker.reset()
+		if err := h.c.refreshDevices(t.Context()); err != nil {
+			t.Fatalf("refreshDevices: %v", err)
+		}
+		if got := h.broker.topicsWithPrefix(prefix); len(got) == 0 {
+			t.Error("a returning device published nothing — its memory was not cleared")
+		}
+	})
 }
 
 // `<name>/connected` is 0 by the will and on a clean stop, 1 while the
