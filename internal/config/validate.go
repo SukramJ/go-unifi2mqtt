@@ -175,6 +175,9 @@ func (c *Config) validate(o options) error {
 	if c.WebEnable && strings.TrimSpace(c.WebBind) == "" {
 		errs = append(errs, "WEB_BIND must not be empty when WEB_ENABLE is true")
 	}
+	if c.WebEnable {
+		errs = append(errs, validateWeb(c)...)
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("%w:\n  - %s", ErrInvalidConfig, strings.Join(errs, "\n  - "))
@@ -302,14 +305,6 @@ func (c *Config) Warnings() []string {
 		w = append(w, "CONTROLS.ENABLE is on — anyone able to publish to the broker can "+
 			"restart devices. Restrict write access with a broker ACL.")
 	}
-	if c.WebEnable && c.WebUser == "" && !c.WebPassword.IsSet() &&
-		!strings.HasPrefix(c.WebBind, "127.0.0.1") && !strings.HasPrefix(c.WebBind, "localhost") {
-		w = append(w, fmt.Sprintf(
-			"the web UI is bound to %s without authentication — set WEB_USER and WEB_PASSWORD",
-			c.WebBind,
-		))
-	}
-
 	return w
 }
 

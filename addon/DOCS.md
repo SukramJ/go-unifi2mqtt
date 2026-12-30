@@ -200,6 +200,7 @@ error rather than a silently dead entity.
 | Option | Default | Description |
 | --- | --- | --- |
 | `web_enable` | `true` | Serve the diagnostic UI as an Ingress panel. |
+| `web_user` / `web_password` | *(empty)* | Login of the page. Only needed to open it by a mapped port, see [The diagnostic panel](#the-diagnostic-panel). Set both or neither: with only one of them the add-on stops at start with a message naming the two keys. |
 | `language` | `en` | `en` or `de`. Affects display names only — entity ids never change, so switching language never re-creates entities or loses history. The configuration page you are reading options on is translated too. |
 | `debug` | `false` | Verbose logging. |
 
@@ -210,6 +211,12 @@ link, every poll loop with its age, which classic capabilities are live,
 site health and WLANs, all devices with live statistics and PoE draw, and
 the published clients (filterable from ten on). It is read-only: it
 answers "is the bridge doing what it should?", nothing more.
+
+Without `web_user` and `web_password` the page is served through Ingress
+only. To open it by a port of its own, assign a host port to `8080/tcp` in
+the add-on's Network tab **and** set both options; the sidebar panel then
+asks for them too. On a mapped port without them the page answers every
+request with `403`.
 
 ## Diagnostic reports
 
@@ -222,8 +229,9 @@ the debug log and the site inventory are not needed. For a device with
 missing values, "Create device profile" (the whole site; clients as counts
 only) and a learn recording go into the *Device support* form. The API
 key and the passwords are never in a report; the public variant hashes the
-console's host, the site and the devices' MACs, names and addresses. The
-newest 20 reports per kind are kept in `/data/diagreports`.
+console's and the broker's host, the logins, the site, the networks and
+SSIDs, and the devices' MACs, names and addresses. The newest 20 reports
+per kind are kept in `/data/diagreports`.
 
 ## Troubleshooting
 

@@ -14,7 +14,8 @@ daemon as a Home Assistant add-on.
    the add-on.
 
 The add-on registers an Ingress panel, so the diagnostic web UI is reachable
-from the HA sidebar without exposing a port.
+from the HA sidebar without exposing a port. To open it by a port of its own,
+set `web_user` and `web_password` too (see [DOCS.md](DOCS.md)).
 
 ## Two images, two purposes
 

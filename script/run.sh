@@ -140,6 +140,19 @@ export UNIFI_DEBUG="$(bashio::config 'debug')"
 # SPA uses relative URLs, so it works behind the ingress path prefix.
 export UNIFI_WEB_ENABLE="$(bashio::config 'web_enable')"
 export UNIFI_WEB_BIND="0.0.0.0:8080"
+# Ingress connects from the Supervisor's address and passes on the name Home
+# Assistant is opened by, so the page answers any name from there.
+export UNIFI_WEB_TRUSTED_PROXIES="172.30.32.2/32"
+if bashio::config.has_value 'web_user'; then
+  export UNIFI_WEB_USER="$(bashio::config 'web_user')"
+fi
+# Without a password the page serves Ingress only, also when a host port is
+# mapped. The daemon refuses a user without a password and the reverse.
+if bashio::config.has_value 'web_password'; then
+  export UNIFI_WEB_PASSWORD="$(bashio::config 'web_password')"
+else
+  export UNIFI_WEB_ALLOWED_PEERS="172.30.32.2/32"
+fi
 
 bashio::log.info "Configuration prepared; UniFi: ${UNIFI_HOST}:${UNIFI_PORT}, MQTT: ${UNIFI_MQTT_SERVER}:${UNIFI_MQTT_PORT:-8883} (TLS: ${UNIFI_MQTT_TLS})"
 bashio::log.info "Web UI bound to ${UNIFI_WEB_BIND} (served via Ingress)."

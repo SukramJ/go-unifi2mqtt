@@ -31,6 +31,11 @@ const (
 
 func newClient(t *testing.T, baseURL string) *classic.Client {
 	t.Helper()
+	return newClientWithSecrets(t, baseURL, nil)
+}
+
+func newClientWithSecrets(t *testing.T, baseURL string, onSecret func(...string)) *classic.Client {
+	t.Helper()
 
 	tr, err := unifi.NewTransport(unifi.TransportConfig{
 		BaseURL: baseURL,
@@ -46,6 +51,7 @@ func newClient(t *testing.T, baseURL string) *classic.Client {
 		Username:  testUser,
 		Password:  testPass,
 		Logger:    slog.New(slog.DiscardHandler),
+		OnSecret:  onSecret,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -140,6 +146,38 @@ func TestLoginUniFiOSLayout(t *testing.T) {
 
 // A standalone software controller has no /api/auth/login and no
 // /proxy/network prefix; the probe has to find that layout too.
+// What the console hands out for the session — the cookie, the CSRF token,
+// and a token a later response replaces it with — goes to OnSecret.
+func TestSessionCredentialsAreReported(t *testing.T) {
+	t.Parallel()
+
+	cookie := jwt(`{"csrfToken":"csrf-claim"}`)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/auth/login" {
+			http.SetCookie(w, &http.Cookie{Name: "TOKEN", Value: cookie, Path: "/"})
+		} else {
+			w.Header().Set("X-Updated-CSRF-Token", "csrf-updated")
+		}
+		_, _ = io.WriteString(w, `{"meta":{"rc":"ok"},"data":[]}`)
+	}))
+	defer srv.Close()
+
+	var got []string
+	c := newClientWithSecrets(t, srv.URL, func(v ...string) { got = append(got, v...) })
+	if err := c.Login(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{cookie, "csrf-claim"}; !slices.Equal(got, want) {
+		t.Errorf("after the login: %q, want %q", got, want)
+	}
+	if _, err := c.Health(t.Context(), siteRef); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(got, "csrf-updated") {
+		t.Errorf("after a request: %q lacks the new token", got)
+	}
+}
+
 func TestLoginStandaloneLayout(t *testing.T) {
 	t.Parallel()
 

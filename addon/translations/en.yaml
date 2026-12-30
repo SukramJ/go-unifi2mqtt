@@ -243,6 +243,17 @@ configuration:
     description: >-
       Adds a sidebar panel showing what the bridge is doing: poll loops,
       device statistics, published clients and any errors.
+  web_user:
+    name: Panel user
+    description: >-
+      Only needed to open the page by a port of its own (Network tab). Set
+      it together with the password; the sidebar panel then asks for both
+      too. Without them the page is served in the sidebar only.
+  web_password:
+    name: Panel password
+    description: >-
+      Belongs to the panel user. Set both or neither: with only one of
+      them the add-on does not start.
   language:
     name: Language
     description: >-

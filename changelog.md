@@ -1,5 +1,44 @@
 # Unreleased
 
+## Added
+
+- **Who may open the web UI**: `WEB_ALLOWED_HOSTS` (names the page is opened
+  by), `WEB_TRUSTED_PROXIES` and `WEB_ALLOWED_PEERS` (addresses or CIDR
+  prefixes), also as `UNIFI_WEB_…` with commas.
+- **Add-on options `web_user` and `web_password`** for opening the page by a
+  mapped port.
+
+## Changed
+
+- **The page asks by which name it is opened**: without `WEB_USER` and
+  `WEB_PASSWORD` it answers requests for its IP address, `localhost` and the
+  name in `WEB_BIND`; any other name gets a 403 that says so. **What to do:** if
+  you open it by a name (`http://nas.local:8080`) or through a reverse proxy,
+  put that name into `WEB_ALLOWED_HOSTS`, or set a user and a password.
+- **The add-on's page serves Ingress only** as long as no password is set, also
+  when a host port is mapped. **What to do:** to open it by the port, set
+  `web_user` and `web_password`; the sidebar panel then asks for them too.
+- **`WEB_USER` and `WEB_PASSWORD` belong together**: with the web UI on and only
+  one of them set, the bridge stops at start with a message. **What to do:** set
+  both or neither.
+- **The MQTT restart under systemd has to be switched on**:
+  `<name>/maintenance/set/restart` is refused in a systemd unit that does not
+  set `UNIFI_SUPERVISED`. **What to do:** give the unit `Restart=always` and
+  `Environment=UNIFI_SUPERVISED=1`. Containers and Kubernetes are detected as
+  before.
+- **Diagnostic reports for an issue name less**: the public variant also hashes
+  the names of networks and SSIDs, this computer's name and home directory, the
+  names the page is opened by and the instance name, also when the
+  configuration was refused. The classic session's cookies and CSRF token are
+  masked in the log and in every report.
+- The log warns with `web.open` when the page is open to the network without
+  credentials; the bridge's own warning about it is gone. Failed logins are
+  logged as `web.login_failed`, at most once a minute.
+- Library updates: go-bridgeui v0.10.0: long log texts in a report are cut, an
+  open page connects again by itself after a restart behind Ingress, state
+  colours have more contrast; go-hamqtt v0.46.0: a state or a discovery config
+  whose write ended with an error is sent again; go-mqtt v1.10.0.
+
 ## Fixed
 
 - **The add-on has its own icon and logo.** It showed those of

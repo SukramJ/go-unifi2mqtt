@@ -79,14 +79,23 @@ func newDiagState(reports *diagreport.Store, ids []string) diagState {
 	}
 }
 
-// identify names the configuration's, the site's and the devices'
-// identifiers in rec.
+// identify names the configuration's, the site's, the devices', the
+// networks' and the SSIDs' identifiers in rec.
 func (c *Coordinator) identify(rec *diagreport.Recorder) {
 	rec.Identify("site", c.diag.ids...)
 	c.diag.mu.Lock()
-	devices := c.diag.devices
+	devices, wlans := c.diag.devices, c.diag.wlans
 	c.diag.mu.Unlock()
 	rec.Identify("device", deviceIdentifiers(devices)...)
+	c.mu.RLock()
+	networks := c.networks
+	c.mu.RUnlock()
+	for i := range wlans {
+		rec.Identify("network", diag.SiteIdentifiers(wlans[i].ID, wlans[i].Name, "")...)
+	}
+	for i := range networks {
+		rec.Identify("network", diag.SiteIdentifiers(networks[i].ID, networks[i].Name, "")...)
+	}
 }
 
 // deviceIdentifiers are the devices' MACs (both spellings), UUIDs, names
@@ -109,7 +118,7 @@ func (c *Coordinator) pollAttempt(loop string) func(error, ...diagreport.Attr) {
 		return nil
 	}
 	return c.diag.console.Attempt(diag.Attempt{
-		Subject: diag.Subject, Step: loop, Quiet: loop != "devices", Identifiers: c.diag.ids,
+		Subject: diag.Subject, Step: loop, Quiet: loop != "devices", Identify: c.identify,
 	})
 }
 

@@ -253,6 +253,18 @@ configuration:
       Ergänzt ein Seitenleisten-Panel, das zeigt, was die Brücke gerade
       tut: Abfrageschleifen, Gerätestatistiken, veröffentlichte Clients
       und aufgetretene Fehler.
+  web_user:
+    name: Benutzer der Oberfläche
+    description: >-
+      Nur nötig, um die Seite über einen eigenen Port zu öffnen (Reiter
+      Netzwerk). Zusammen mit dem Passwort setzen; das Panel in der
+      Seitenleiste fragt dann ebenfalls danach. Ohne beide gibt es die
+      Seite nur in der Seitenleiste.
+  web_password:
+    name: Passwort der Oberfläche
+    description: >-
+      Gehört zum Benutzer der Oberfläche. Beide setzen oder keines: mit
+      nur einem davon startet das Add-on nicht.
   language:
     name: Sprache
     description: >-

@@ -6,6 +6,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -28,10 +29,18 @@ func newServer(t *testing.T, cfg *config.Config) (h http.Handler, store *state.S
 	return New(cfg, store, slog.New(slog.DiscardHandler), Diagnostics{}).Handler(), store
 }
 
+// newRequest is a request to the page opened as localhost, a name it
+// answers without credentials.
+func newRequest(method, path string, body io.Reader) *http.Request {
+	req := httptest.NewRequest(method, path, body)
+	req.Host = "localhost"
+	return req
+}
+
 // do issues a request through the full handler chain, auth included.
 func do(t *testing.T, h http.Handler, path string, auth ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, path, http.NoBody)
+	req := newRequest(http.MethodGet, path, http.NoBody)
 	if len(auth) == 2 {
 		req.SetBasicAuth(auth[0], auth[1])
 	}
@@ -217,7 +226,7 @@ func TestReadOnly(t *testing.T) {
 	if body := do(t, h, "/api/items").Body.String(); strings.TrimSpace(body) != "[]" {
 		t.Errorf("items = %s", body)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/api/write", strings.NewReader(`{"key":"x","value":1}`))
+	req := newRequest(http.MethodPost, "/api/write", strings.NewReader(`{"key":"x","value":1}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -253,6 +262,42 @@ func TestAuthEnabledByEitherField(t *testing.T) {
 	h, _ := newServer(t, &config.Config{WebPassword: "secret"})
 	if got := do(t, h, "/api/status").Code; got != http.StatusUnauthorized {
 		t.Errorf("password-only config served without auth -> %d, want 401", got)
+	}
+}
+
+// The configuration's lists decide who the page answers: a name of its own,
+// a proxy that may name any host, and which addresses connect at all.
+func TestWhoMayOpenThePage(t *testing.T) {
+	t.Parallel()
+
+	const proxy, other = "172.30.32.2:40000", "192.0.2.7:40000"
+	ingress := config.Config{
+		WebTrustedProxies: []string{"172.30.32.2/32"}, WebAllowedPeers: []string{"172.30.32.2/32"},
+	}
+	withPassword := ingress
+	withPassword.WebAllowedPeers = nil
+	withPassword.WebUser, withPassword.WebPassword = "admin", "secret"
+	for _, tt := range []struct {
+		name         string
+		cfg          config.Config
+		remote, host string
+		want         int
+	}{
+		{"by an unknown name", config.Config{}, other, "nas.local", http.StatusForbidden},
+		{"by a listed name", config.Config{WebAllowedHosts: []string{"nas.local"}}, other, "nas.local:8080", http.StatusOK},
+		{"ingress", ingress, proxy, "ha.example", http.StatusOK},
+		{"beside ingress", ingress, other, "192.0.2.1:8080", http.StatusForbidden},
+		{"ingress with a password", withPassword, proxy, "ha.example", http.StatusUnauthorized},
+		{"beside ingress with a password", withPassword, other, "192.0.2.1:8080", http.StatusUnauthorized},
+	} {
+		h, _ := newServer(t, &tt.cfg)
+		req := newRequest(http.MethodGet, "/api/health", http.NoBody)
+		req.RemoteAddr, req.Host = tt.remote, tt.host
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tt.want {
+			t.Errorf("%s -> %d, want %d", tt.name, rec.Code, tt.want)
+		}
 	}
 }
 

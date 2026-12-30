@@ -4,8 +4,10 @@
 package diag
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -131,11 +133,48 @@ func Secrets(cfg *config.Config) []string {
 // redactor's own list.
 var SecretKeys = []string{"api_key", "apikey", "x-api-key", "password", "token", "csrf", "csrf_token", "cookie", "secret"}
 
-// Identifiers are the configuration's identifying values the public
-// variant hashes in every report: the console's host, the site and the
-// broker.
+// Identifiers are the values the public variant hashes in every report and
+// no pattern can find: this machine's names ([Machine]), and those the
+// configuration holds — the console's and the broker's host, the site, the
+// logins, the instance name, the names the page is opened by, the networks
+// and SSIDs of the client filter, and the paths of the CA files.
 func Identifiers(cfg *config.Config) []string {
-	return nonEmpty([]string{cfg.Host, cfg.Site, cfg.MQTTServer, cfg.MQTTLogin, cfg.ClassicUsername, cfg.WebUser})
+	bind, _, _ := net.SplitHostPort(cfg.WebBind)
+	return slices.Concat(Machine(), particular(
+		cfg.Host, cfg.Site, cfg.MQTTServer, cfg.MQTTLogin, cfg.ClassicUsername, cfg.WebUser,
+		cfg.MQTTTopic, cfg.MQTTClientID, bind, cfg.CAFile, cfg.MQTTTLSCA,
+	), particular(cfg.WebAllowedHosts...), particular(cfg.Clients.Networks...), particular(cfg.Clients.SSIDs...))
+}
+
+// Machine names the computer the bridge runs on and its user: the host
+// name, the home directory and the name in it. A path in the log, --config
+// among them, may have both.
+func Machine() []string {
+	host, _ := os.Hostname()
+	out := particular(host)
+	if home, err := os.UserHomeDir(); err == nil && home != "/" && home != "/root" {
+		out = append(out, home)
+		out = append(out, particular(filepath.Base(home))...)
+	}
+	return out
+}
+
+// common are names every installation may have. They identify nobody, and
+// hashing them would make the log's own names unreadable.
+var common = map[string]bool{
+	"": true, "localhost": true, "default": true, "mqtt": true, "mosquitto": true, "core-mosquitto": true,
+	"homeassistant": true, "nonroot": true, config.DefaultMQTTTopic: true, appName: true,
+}
+
+// particular leaves out the common names.
+func particular(names ...string) []string {
+	var out []string
+	for _, n := range names {
+		if n = strings.TrimSpace(n); !common[strings.ToLower(n)] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // SiteIdentifiers are the site's identifying values: its UUID and its

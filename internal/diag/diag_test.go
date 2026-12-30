@@ -240,6 +240,50 @@ func TestSecretsInNoReport(t *testing.T) {
 	}
 }
 
+// The issue text of a report holds no name of the installation, also where
+// no pattern finds it: a host or a login in the middle of a sentence. Names
+// every installation has stay readable.
+func TestIssueHoldsNoNameOfTheInstallation(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "kim-doe")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg := &config.Config{
+		Host: "console-attic", Site: "house7", MQTTServer: "brokerbox", MQTTLogin: "kimlogin",
+		ClassicUsername: "kimadmin", WebUser: "kimweb", WebAllowedHosts: []string{"pagebox"},
+		MQTTTopic: config.DefaultMQTTTopic,
+		Clients:   config.ClientsConfig{SSIDs: []string{"KimsWLAN"}, Networks: []string{"KimsNet"}},
+	}
+	st, _ := memReports(t)
+	rec := st.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
+	rec.Identify("config", Identifiers(cfg)...)
+	names := []string{
+		"console-attic", "house7", "brokerbox", "kimlogin", "kimadmin", "kimweb", "pagebox", "KimsWLAN", "KimsNet", home, "kim-doe",
+	}
+	if host := Machine()[0]; host != home {
+		names = append(names, host)
+	}
+	step := rec.Step(StepMQTT)
+	err := errors.New("unifi mqtt start failed with " + strings.Join(names, " and "))
+	step.End(err)
+	r := rec.Finish(err)
+	full, err := r.JSON(diagreport.Full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue := r.Issue()
+	for _, n := range names {
+		if !strings.Contains(string(full), n) {
+			t.Errorf("the full report lacks %q: the test proves nothing", n)
+		}
+		if strings.Contains(issue, n) {
+			t.Errorf("the issue carries %q", n)
+		}
+	}
+	if !strings.Contains(issue, "unifi mqtt start failed") {
+		t.Errorf("a common name was hashed:\n%s", issue)
+	}
+}
+
 func TestDirAndInstall(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	if d := Dir(env(map[string]string{"UNIFI_DATA_DIR": "/data", "HOME": "/h"})); d != filepath.FromSlash("/data/diagreports") {
