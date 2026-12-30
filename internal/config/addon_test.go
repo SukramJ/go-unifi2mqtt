@@ -230,6 +230,32 @@ func TestRunScriptSaysWhoMayOpenThePage(t *testing.T) {
 	}
 }
 
+// The console's CA file reaches the daemon as it is typed and leaves the
+// verification switch alone: the daemon verifies because the file is set.
+// Left empty, the daemon sees no CA file at all.
+func TestRunScriptPassesTheConsoleCAFile(t *testing.T) {
+	t.Parallel()
+
+	const show = `ca=${UNIFI_CA_FILE-unset} verify=${UNIFI_VERIFY_TLS-unset}`
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"empty", []string{"opt_unifi_verify_tls=false"}, "ca=unset verify=false"},
+		{"empty, verified", []string{"opt_unifi_verify_tls=true"}, "ca=unset verify=true"},
+		{"set", []string{"opt_unifi_verify_tls=false", "opt_unifi_ca_file=/ssl/unifi ca.pem"}, "ca=/ssl/unifi ca.pem verify=false"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := runScript(t, show, tt.env...); got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 // runScript runs run.sh with the options (opt_<name>) and the MQTT service
 // (svc_<key>) in env, and returns show, a shell text, as it expands where
 // the script would start the daemon.

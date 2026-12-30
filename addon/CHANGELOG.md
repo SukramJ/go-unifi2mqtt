@@ -1,3 +1,13 @@
+# [Unreleased]
+
+## Added
+
+- **Add-on option `unifi_ca_file`** (`CA_FILE`): a PEM file with the console's
+  certificate or the CA that signed it, in `/ssl` or `/share`. Setting it turns
+  verification on, whatever `unifi_verify_tls` says; `unifi_host` must then be a
+  name or address the certificate carries. A missing file stops the add-on at
+  start with the file named in the log. Empty, the default, changes nothing.
+
 # Version 3.7.0 (2026-12-30)
 
 ## Changed
