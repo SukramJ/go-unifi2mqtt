@@ -9,6 +9,11 @@
   classic login up to 6 hours. A command ends after `HTTP_RETRIES` + 1 times
   `HTTP_TIMEOUT` plus one minute (280 seconds with the defaults, 15 minutes at
   most), and the next one runs.
+- **`CA_FILE` turns the verification of the console's certificate on**,
+  whatever `VERIFY_TLS` says. Until now it was not read while `VERIFY_TLS` was
+  off, its default. **What to do** if the bridge no longer connects: name the
+  console's certificate in `CA_FILE` and set `HOST` to a name or address it
+  carries, or remove `CA_FILE`.
 
 ## Fixed
 

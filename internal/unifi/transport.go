@@ -68,11 +68,10 @@ type TransportConfig struct {
 	// Retries is the number of additional attempts after a transient
 	// failure. Zero means one attempt total.
 	Retries int
-	// VerifyTLS enables certificate verification.
+	// VerifyTLS enables certificate verification against the system roots.
 	VerifyTLS bool
 	// CAFile is an optional PEM bundle trusted in addition to the system
-	// roots. Only consulted when VerifyTLS is true — trusting an extra
-	// root while skipping verification entirely would be meaningless.
+	// roots. Naming one enables verification, also without VerifyTLS.
 	CAFile string
 	// Logger receives retry and rate-limit diagnostics.
 	Logger *slog.Logger
@@ -132,15 +131,16 @@ func NewTransport(cfg TransportConfig) (*Transport, error) {
 // so operators overwhelmingly run with verification off. That is an
 // explicit, warned-about choice (see config.Config.Warnings); CAFile is
 // the documented way to get verification back by trusting the console's
-// own certificate.
+// own certificate, and does so by itself: with verification off nothing
+// would read it.
 func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		//nolint:gosec // G402: deliberate, operator-controlled opt-out for
 		// self-signed console certificates (VERIFY_TLS).
-		InsecureSkipVerify: !verify,
+		InsecureSkipVerify: !verify && caFile == "",
 	}
-	if !verify || caFile == "" {
+	if caFile == "" {
 		return cfg, nil
 	}
 

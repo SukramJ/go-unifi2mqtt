@@ -95,7 +95,7 @@
   "diag.code.command-refused": "Konsole lehnt den Befehl ab",
   "diag.code.command-queue-full": "Zu viele Befehle",
   "diag.step.check-console": "Prüfe HOST und PORT, ob die Konsole Strom hat und von der Bridge aus erreichbar ist, und das DNS der Bridge.",
-  "diag.step.check-console-tls": "Das Zertifikat der Konsole wurde abgelehnt: setze CA_FILE auf das Zertifikat, das es signiert hat, oder VERIFY_TLS auf false für das selbstsignierte Zertifikat der Konsole.",
+  "diag.step.check-console-tls": "Das Zertifikat der Konsole wurde abgelehnt: setze CA_FILE auf das Zertifikat, das es signiert hat, oder, für eine Verbindung ohne Prüfung, VERIFY_TLS auf false und kein CA_FILE. HOST muss ein Name oder eine Adresse sein, die im Zertifikat steht.",
   "diag.step.new-api-key": "Erstelle einen neuen API-Schlüssel unter UniFi Network → Einstellungen → Control Plane → Integrationen und setze ihn als API_KEY.",
   "diag.step.check-admin-role": "Erstelle den API-Schlüssel als Admin mit vollen Rechten auf dieser Site; ein Nur-Lese-Admin kann die Steuerungen nicht nutzen.",
   "diag.step.update-network": "Aktualisiere UniFi Network auf der Konsole auf 10.5 oder neuer und prüfe, ob HOST auf die Konsole selbst zeigt.",

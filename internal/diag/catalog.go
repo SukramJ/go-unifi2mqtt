@@ -84,7 +84,7 @@ const (
 var (
 	issue      = diagreport.Guide{ID: diagreport.GuideReportIssue, Text: "Open an issue with this report."}
 	console    = diagreport.Guide{ID: GuideCheckConsole, Text: "Check HOST and PORT, that the console is powered and reachable from the bridge, and the bridge's DNS."}
-	tlsG       = diagreport.Guide{ID: GuideCheckTLS, Text: "The console's certificate was refused: set CA_FILE to the certificate that signed it, or VERIFY_TLS to false for the console's self-signed certificate."}
+	tlsG       = diagreport.Guide{ID: GuideCheckTLS, Text: "The console's certificate was refused: set CA_FILE to the certificate that signed it, or, to connect without verification, set VERIFY_TLS to false and no CA_FILE. HOST must be a name or address the certificate carries."}
 	apiKey     = diagreport.Guide{ID: GuideNewAPIKey, Text: "Create a new API key in UniFi Network → Settings → Control Plane → Integrations and set it as API_KEY."}
 	adminRole  = diagreport.Guide{ID: GuideAdminRole, Text: "Create the API key as an admin with full rights on this site; a read-only admin cannot use the controls."}
 	update     = diagreport.Guide{ID: GuideUpdateNetwork, Text: "Update UniFi Network on the console to 10.5 or newer, and check that HOST points to the console itself."}

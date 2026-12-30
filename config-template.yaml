@@ -31,8 +31,11 @@ SITE: default # Site to bridge; "default" on most installs
 # trusted certificate, or point CA_FILE at the console's own CA.
 VERIFY_TLS: false
 # CA_FILE: /etc/ssl/certs/unifi-ca.pem  # PEM bundle trusted in addition to
-#                                       # the system roots. Preferred over
-#                                       # VERIFY_TLS: false.
+#                                       # the system roots. Setting it turns
+#                                       # verification on, also with
+#                                       # VERIFY_TLS: false. HOST must be a
+#                                       # name or address the certificate
+#                                       # carries.
 
 # HTTP timeouts / retry behaviour against the console.
 HTTP_TIMEOUT: 10 # Per-request timeout (s)

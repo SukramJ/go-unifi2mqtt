@@ -948,7 +948,7 @@ production:
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |
 | `MQTT_SERVER` not a bare host name / IP address                          | error     |
 | `MQTT_SSL` / `MQTT_SSL_INSECURE` set (renamed to `MQTT_TLS*`)            | error     |
-| `VERIFY_TLS: false`                                                      | warning (once at startup) |
+| `VERIFY_TLS: false` without `CA_FILE`                                    | warning (once at startup) |
 | `CLIENTS.AWAY_TIMEOUT < 2 × REFRESH_CLIENTS`                             | warning   |
 | any `REFRESH_*` below 5 s                                                | error (rate-limit protection) |
 | `CLIENTS.MAX` > 500                                                      | warning   |
@@ -1091,6 +1091,7 @@ permanently.
   serve a self-signed certificate on their LAN IP. The daemon warns about it
   once at startup. `CA_FILE` is the documented better alternative: trust the
   console's own certificate as an additional root and keep full verification.
+  Setting it turns verification on, whatever `VERIFY_TLS` says.
 - **No secrets in logs, topics or the web UI** (§7.3). Even HTTP-layer error
   messages are filtered before logging — a `*url.Error` can contain the full
   URL including its query.

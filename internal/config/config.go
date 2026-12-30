@@ -101,7 +101,7 @@ type Config struct {
 	// back (CONCEPT.md §10).
 	VerifyTLS bool `yaml:"VERIFY_TLS"`
 	// CAFile is an optional PEM bundle trusted in addition to the system
-	// roots. Setting it is preferable to VerifyTLS: false.
+	// roots. Setting it turns verification on, whatever VerifyTLS says.
 	CAFile string `yaml:"CA_FILE"`
 
 	// HTTPTimeout is the per-request timeout in seconds.

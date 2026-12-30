@@ -261,7 +261,7 @@ func validateMACLists(c *Config) []string {
 func (c *Config) Warnings() []string {
 	var w []string
 
-	if !c.VerifyTLS {
+	if !c.VerifyTLS && c.CAFile == "" {
 		w = append(w, "VERIFY_TLS is off — the console's certificate is not verified. "+
 			"Set CA_FILE to the console's certificate to get verification back.")
 	}

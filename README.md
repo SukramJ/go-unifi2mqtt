@@ -415,7 +415,9 @@ they stay in memory. In a container, mount a volume and set
   key. That is the recommended setup.
 - `VERIFY_TLS` is off by default because consoles serve a self-signed
   certificate on their LAN address. `CA_FILE` is the better fix: it
-  keeps verification on and trusts the console's own certificate.
+  turns verification on, whatever `VERIFY_TLS` says, and trusts the
+  console's own certificate. `HOST` must be a name or address that
+  certificate carries.
 - The broker connection is plaintext unless `MQTT_TLS` is on. For a
   broker with a private CA set `MQTT_TLS_CA` to its PEM bundle — the
   broker-side counterpart of `CA_FILE`, except that it replaces the
