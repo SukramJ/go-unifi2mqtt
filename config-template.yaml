@@ -36,7 +36,7 @@ VERIFY_TLS: false
 
 # HTTP timeouts / retry behaviour against the console.
 HTTP_TIMEOUT: 10 # Per-request timeout (s)
-HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as Retry-After says)
+HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as Retry-After says, at most 15 min)
 
 # ---------------------------------------------------------------------------
 # Classic controller API (optional fallback)

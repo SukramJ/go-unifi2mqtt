@@ -261,13 +261,20 @@ func retryable(err error) bool {
 	return true
 }
 
+// maxRetryAfterWait bounds the wait a Retry-After puts before the next
+// attempt. The poll loop or the command that made the request stands
+// still meanwhile, so the limit is the longest pause a loop makes for a
+// console that refuses it (maxRefusalPause of the coordinator).
+const maxRetryAfterWait = 15 * time.Minute
+
 // backoffFor picks the wait before the next attempt. A rate limit
-// carries the console's own answer in Retry-After, which always beats
-// our guess; everything else uses exponential backoff with jitter so a
-// fleet of restarted daemons does not resynchronise onto the console.
+// carries the console's own answer in Retry-After, which beats our guess
+// up to [maxRetryAfterWait]; everything else uses exponential backoff with
+// jitter so a fleet of restarted daemons does not resynchronise onto the
+// console.
 func backoffFor(err error, backoff time.Duration) time.Duration {
 	if after := retryAfter(err); after > 0 {
-		return after
+		return min(after, maxRetryAfterWait)
 	}
 	jitter := time.Duration(rand.Int64N(int64(backoff / 4))) //nolint:gosec // jitter, not cryptography
 	return backoff + jitter
@@ -419,22 +426,20 @@ func parseErrorBody(raw []byte) (code, message string) {
 
 // parseRetryAfter reads the header in both its forms: delta-seconds and
 // an HTTP-date. An unparseable value yields zero, which makes the
-// caller fall back to normal backoff.
+// caller fall back to normal backoff. The result is at most
+// [maxRefusalPause], the longest pause anything here makes.
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		if secs < 0 {
-			return 0
-		}
-		return time.Duration(secs) * time.Second
+	// A number too large for an int64 comes back as the largest one.
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		// Limited as a number: as a duration it may not fit any more.
+		return time.Duration(min(max(secs, 0), int64(maxRefusalPause/time.Second))) * time.Second
 	}
 	if when, err := http.ParseTime(v); err == nil {
-		if d := time.Until(when); d > 0 {
-			return d
-		}
+		return min(max(time.Until(when), 0), maxRefusalPause)
 	}
 	return 0
 }

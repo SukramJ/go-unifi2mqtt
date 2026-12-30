@@ -130,7 +130,7 @@ func (o *outage) fail(err error) {
 }
 
 // pause is the wait after the last failure: the console's own word when
-// that is longer.
+// that is longer, which [parseRetryAfter] limits to maxRefusalPause.
 func (o *outage) pause() time.Duration {
 	if errors.Is(o.cause, ErrLoginRefused) {
 		return max(doubled(firstRefusalPause, maxRefusalPause, o.refusals), retryAfter(o.cause))

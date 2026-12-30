@@ -1033,11 +1033,15 @@ a broker that lost its retained store. The key is ignored if still set.
 
 ### 8.4 Rate limits and backoff
 
-- `429` → wait as long as `Retry-After` says, warn, try again.
+- `429` → wait as long as `Retry-After` says, at most 15 minutes, warn, try
+  again.
 - `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) with
   jitter.
 - Both are tried `HTTP_RETRIES` times; then the request has failed and the
   loop goes on at its normal cadence.
+- A command as a whole ends after `HTTP_RETRIES` + 1 times `HTTP_TIMEOUT` plus
+  one minute, at most 15 minutes, so that one held up by the console does not
+  hold the ones behind it.
 - `401`/`403` at startup → **the daemon ends** with that error: the
   credentials or the role behind them are wrong.
 - `401`/`403` in a poll loop later on → the loop skips more and more of its
@@ -1051,7 +1055,8 @@ a broker that lost its retained store. The key is ignored if still set.
   counts once for all capabilities, also when it was the re-login of a
   single call. UniFi OS locks an account after too many failed logins, so
   the next try waits 15 minutes, then twice as long each time, up to 6
-  hours, or as long as `Retry-After` says when that is longer. Commands do
+  hours, or as long as `Retry-After` says when that is longer, 6 hours at
+  most there too. Commands do
   not log in meanwhile; they are rejected with the reason. The entities stay.
 
 ---

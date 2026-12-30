@@ -10,9 +10,11 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	hapub "sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
@@ -404,6 +406,22 @@ func (c *Coordinator) commandLoop(ctx context.Context) error {
 	}
 }
 
+// maxCommandTime bounds [commandTimeout] whatever the settings say; it is
+// the longest wait the transport takes from a Retry-After.
+const maxCommandTime = 15 * time.Minute
+
+// commandTimeout is how long one command may take before the next one gets
+// its turn: every attempt HTTP_RETRIES allows with its full HTTP_TIMEOUT,
+// and a minute after each, the longest ordinary backoff (CONCEPT.md §8.4).
+// What it cuts short is a console that asks for a longer wait.
+func commandTimeout(cfg *config.Config) time.Duration {
+	attempts, each := cfg.HTTPRetries+1, cfg.HTTPTimeoutDuration()+time.Minute
+	if each <= 0 || attempts > int(maxCommandTime/each) {
+		return maxCommandTime
+	}
+	return time.Duration(attempts) * each
+}
+
 // execute performs one command and triggers the follow-up poll.
 func (c *Coordinator) execute(ctx context.Context, cmd command) {
 	// The subject is the target, so the command's report finds these
@@ -414,7 +432,9 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 		slog.String("target", cmd.targetLabel()),
 	)
 
-	if err := c.dispatch(ctx, cmd); err != nil {
+	runCtx, cancel := context.WithTimeout(ctx, commandTimeout(c.cfg))
+	defer cancel()
+	if err := c.dispatch(runCtx, cmd); err != nil {
 		// Warn, with the request as it arrived (spec §3.3 and §11: a
 		// failed `set` is logged with topic, payload and the reason).
 		log.Warn("coordinator.command_failed",

@@ -5,12 +5,16 @@ package unifi_test
 
 import (
 	"compress/gzip"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
 )
@@ -59,4 +63,79 @@ func TestLargeResponseWithinTheLimitIsRead(t *testing.T) {
 	if len(out) != size {
 		t.Errorf("decoded %d characters, want %d", len(out), size)
 	}
+}
+
+// limitedConsole answers every request with a 429 until its time has
+// come.
+type limitedConsole struct {
+	retryAfter string
+	until      time.Time
+	requests   int
+}
+
+func (c *limitedConsole) Do(r *http.Request) (*http.Response, error) {
+	c.requests++
+	status, h := http.StatusOK, http.Header{}
+	if time.Now().Before(c.until) {
+		status = http.StatusTooManyRequests
+		h.Set("Retry-After", c.retryAfter)
+	}
+	return &http.Response{StatusCode: status, Header: h, Body: io.NopCloser(strings.NewReader("{}")), Request: r}, nil
+}
+
+// The console's own word on how long to wait counts up to a quarter of an
+// hour; the poll loop or the command that waits is held up no longer.
+func TestRetryAfterIsCapped(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"below the limit", "600", 10 * time.Minute},
+		{"years", "999999999", 15 * time.Minute},
+		{"beyond a duration", "9223372037", 15 * time.Minute},
+		{"beyond an integer", "99999999999999999999", 15 * time.Minute},
+		{"a date far ahead", "Mon, 01 Jan 2999 00:00:00 GMT", 15 * time.Minute},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				console := &limitedConsole{retryAfter: tt.header, until: start.Add(time.Nanosecond)}
+				tr, err := unifi.NewTransport(unifi.TransportConfig{
+					BaseURL: "https://192.0.2.1", Retries: 1, Client: console, Logger: quietLogger(),
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), 24*time.Hour)
+				defer cancel()
+				err = tr.Do(ctx, unifi.Request{Method: http.MethodGet, Path: "/x"})
+				if got := time.Since(start); err != nil || got != tt.want {
+					t.Errorf("waited %v (error %v), want %v", got, err, tt.want)
+				}
+			})
+		})
+	}
+}
+
+// For a login the limit is the daemon's own longest pause.
+func TestRetryAfterOfALoginIsCapped(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		f, console := startOnConsole(t, 0)
+		console.changePassword()
+		console.set(func(c *fakeConsole) {
+			c.refusal = func(h http.Header) (int, string) {
+				h.Set("Retry-After", "999999999")
+				return http.StatusTooManyRequests, "{}"
+			}
+		})
+		useEverything(t, f, 13*time.Hour)
+		if got, want := minutes(console.loginTimes()), []int{0, 360, 720}; !slices.Equal(got, want) {
+			t.Errorf("logins at minutes %v, want %v", got, want)
+		}
+	})
 }

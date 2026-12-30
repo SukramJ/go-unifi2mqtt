@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	hapub "sukramj.dev/go-hamqtt/publisher"
@@ -527,5 +528,58 @@ func TestSwitchPayloadForms(t *testing.T) {
 	case c := <-h.src.actuatorCh:
 		t.Fatalf("a payload that is not a boolean executed: %+v", c)
 	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A command the console keeps waiting ends, and the next one runs: there
+// is one worker for all of them.
+func TestHeldUpCommandEnds(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := controlHarness(t, "")
+		held := &holdingSource{fakeSource: h.src}
+		h.c.src = held
+		runCommands(t, h.c)
+
+		start := time.Now()
+		deliver(h.c, "unifi/set/default/device/00005e005302/cmd/restart", "PRESS", false)
+		deliver(h.c, "unifi/set/default/device/00005e005302/cmd/locate", "ON", false)
+		select {
+		case <-h.src.actuatorCh:
+		case <-time.After(24 * time.Hour):
+			t.Fatal("the second command never ran")
+		}
+		// Four attempts of 10 s, each with a wait of up to a minute.
+		if got, want := time.Since(start), 4*(10+60)*time.Second; got != want {
+			t.Errorf("the second command ran after %v, want %v", got, want)
+		}
+	})
+}
+
+// holdingSource never answers a restart.
+type holdingSource struct{ *fakeSource }
+
+func (s *holdingSource) RestartDevice(ctx context.Context, _, _ string) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCommandTimeoutStaysInRange(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		timeout, retries int
+		want             time.Duration
+	}{
+		{10, 0, 70 * time.Second},
+		{10, 3, 280 * time.Second},
+		{10, 1_000_000_000, 15 * time.Minute},
+		{3600, 0, 15 * time.Minute},
+	} {
+		cfg := &config.Config{HTTPTimeout: tt.timeout, HTTPRetries: tt.retries}
+		if got := commandTimeout(cfg); got != tt.want {
+			t.Errorf("HTTP_TIMEOUT %d, HTTP_RETRIES %d: %v, want %v", tt.timeout, tt.retries, got, tt.want)
+		}
 	}
 }

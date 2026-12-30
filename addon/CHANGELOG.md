@@ -5,6 +5,10 @@
 - **Responses of the console have a size limit**: 8 MiB per response, 64 MiB
   for the lists of the classic API, counted after decompression. A larger one
   is an error of that poll.
+- **A `Retry-After` of the console counts up to 15 minutes**, for a refused
+  classic login up to 6 hours. A command ends after `HTTP_RETRIES` + 1 times
+  `HTTP_TIMEOUT` plus one minute (280 seconds with the defaults, 15 minutes at
+  most), and the next one runs.
 
 ## Fixed
 
