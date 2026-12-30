@@ -40,8 +40,10 @@ const maxErrorBodyBytes = 8 << 10
 // that is what lands in memory.
 //
 // MaxResponseBytes is the limit of a request that names none. The largest
-// answer of the Integration API is a page of 200 objects, and the largest
-// object among its fixtures has 1.2 KB: this leaves 40 KB for each.
+// answer of the Integration API is a page of 200 objects: this leaves
+// 40 KB for each. The largest object among its fixtures has 1.2 KB, but
+// those are hand-written (testdata/README.md of the integration package);
+// how large a console's objects get is not recorded in this repository.
 //
 // MaxListBytes is for the classic API's lists, which come in one piece
 // whatever the size of the site. It leaves 3 KB for each of 20,000
@@ -290,8 +292,9 @@ func retryable(err error) bool {
 
 // maxRetryAfterWait bounds the wait a Retry-After puts before the next
 // attempt. The poll loop or the command that made the request stands
-// still meanwhile, so the limit is the longest pause a loop makes for a
-// console that refuses it (maxRefusalPause of the coordinator).
+// still meanwhile, so the limit is the one a loop's pause has for a
+// console that refuses it (maxRefusalPause of the coordinator); a loop
+// with a longer interval keeps its interval there.
 const maxRetryAfterWait = 15 * time.Minute
 
 // backoffFor picks the wait before the next attempt. A rate limit
@@ -353,6 +356,10 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 	}
 	if req.Raw != nil {
 		body, err := io.ReadAll(resp.Body)
+		if _, over := errors.AsType[*http.MaxBytesError](err); over {
+			err = fmt.Errorf("%w %d bytes", ErrResponseTooLarge, limit)
+			return nil, fmt.Errorf("unifi: %s %s: read response: %w", req.Method, req.Path, &DecodeError{Err: err})
+		}
 		if err != nil {
 			return nil, fmt.Errorf("unifi: %s %s: %w: %w", req.Method, req.Path, errAnswerLost, err)
 		}

@@ -471,9 +471,10 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 }
 
 // commandError reads the answer to a command: nil when the console
-// carried it out. Every answer of this API is an envelope, so anything
-// else comes from somewhere else; an empty body has nothing to say
-// against the status.
+// carried it out. It expects the envelope the API's lists come in, as the
+// tests serve one; whether a console answers every command with one is not
+// verified. An empty body has nothing to say against the status, anything
+// else is an error.
 func commandError(method, path string, answer []byte) error {
 	if len(bytes.TrimSpace(answer)) == 0 {
 		return nil

@@ -776,9 +776,10 @@ constantly appearing and disappearing.
 
 **Total:** a client that leaves keeps its topics and entities, and a phone may
 come with a new MAC address every time. So the number of known clients is
-bounded: 500 (from there on Home Assistant gets sluggish, §7.2) or
+bounded: 500 (the value above which `MAX` draws a warning, §7.2) or
 2 × `MAX`, whichever is more. For a new client beyond it the one away the
-longest is removed with its configs and status items. Clients named in
+longest is removed with its configs and status items; what the broker does not
+take is tried again with every client poll. Clients named in
 `INCLUDE_MACS` and blocked ones are never removed; while there is nobody to
 remove, the new client is left out with a warning (`coordinator.clients_full`).
 The bound holds for one run: configs of an earlier run are not this process's
@@ -822,7 +823,9 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   problem than an empty site. So the last device of a site keeps its entities
   until its configs are cleared by hand. A device that is new or back is
   announced at once. Ports and radios of a device whose detail request failed
-  stay.
+  stay. Until a missing device is removed its status items keep their last
+  values, `online` included: it can read `true` for a device the console no
+  longer lists, and without a time limit while the list is empty.
 
   *Across runs*, that memory does not exist. A config written by an earlier
   version under a different key, by a device unplugged while the daemon was
@@ -837,10 +840,11 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   whose entity it is. It may clear a retained config only if *this process*
   published that exact topic since it started — `hass.Claims{Published,
   Announced}`, where `Published` is every config topic the broker accepted and
-  `Announced` the subset still claimed as a live entity. `Published` only ever
-  grows: a retraction does not un-claim, which is what lets a retraction that
-  did not stick be retried. A config this process never published is **not ours
-  to delete, whatever it looks like.**
+  `Announced` the subset still claimed as a live entity. A retraction does not
+  un-claim, which is what lets a retraction that did not stick be retried. The
+  one exception is a client removed for good (§6.3): once the broker took the
+  retractions, its topics leave `Published`. A config this process never
+  published is **not ours to delete, whatever it looks like.**
 
   The payload cannot answer it, because it does not separate two instances of
   this daemon. A state topic here is `<name>/status/<site>/…`; the name is
@@ -963,6 +967,7 @@ production:
 | `CLIENTS.SSIDS` non-empty ⇒ `CLASSIC_ENABLE`                             | error     |
 | `CLIENTS.VLANS`/`NETWORKS` non-empty                                     | fine — works officially via IP-subnet mapping (§2.2) |
 | `CONTROLS.CLIENT_BLOCK`/`WLAN_ENABLE`/`DEVICE_LOCATE` ⇒ `CLASSIC_ENABLE` | error     |
+| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so it has no entity and its commands are refused |
 | `MQTT_TLS_INSECURE` or `MQTT_TLS_CA` without `MQTT_TLS`                  | warning   |
 | `MQTT_TLS` with `MQTT_PORT` 1883 written out (left out, it is 8883)      | warning   |
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |
@@ -1055,12 +1060,12 @@ a broker that lost its retained store. The key is ignored if still set.
 
 - `429` → wait as long as `Retry-After` says, at most 15 minutes, warn, try
   again.
-- `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) with
-  jitter.
+- `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) plus up
+  to 25 % jitter.
 - Both are tried `HTTP_RETRIES` times; then the request has failed and the
   loop goes on at its normal cadence.
-- A command as a whole ends after `HTTP_RETRIES` + 1 times `HTTP_TIMEOUT` plus
-  one minute, at most 15 minutes, so that one held up by the console does not
+- A command as a whole ends after (`HTTP_RETRIES` + 1) × (`HTTP_TIMEOUT` +
+  1 minute), at most 15 minutes, so that one held up by the console does not
   hold the ones behind it.
 - `401`/`403` at startup → **the daemon ends** with that error: the
   credentials or the role behind them are wrong.
@@ -1176,7 +1181,7 @@ connection that failed or came back, and for a command that failed.
 | `SITE` matches no site; the site's reference is a reserved topic level  | `site-not-found`, `site-reserved` |
 | the console reports a version below the supported floor (a hint)        | `console-version-untested` |
 | the classic login is refused, or asks for a second factor               | `classic-login-failed`, `classic-2fa-required` |
-| a command: topic not routable, object unknown, classic layer off, `4xx`, queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
+| a command: topic not routable, object unknown, classic layer off, `4xx` or an error in the body of a `200` (classic API), queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
 
 What the console says in an error body is quoted, not interpreted, apart
 from the classic API's `meta.msg` for an expired session and a second

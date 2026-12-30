@@ -266,10 +266,11 @@ type ClientsConfig struct {
 
 	ExcludeGuests bool `yaml:"EXCLUDE_GUESTS"`
 
-	// Max caps the number of clients that are published at a time. Beyond
-	// it a client that is not published yet is skipped with a warning;
-	// one that is keeps its place. [ClientsConfig.KnownLimit] bounds what
-	// accumulates over time.
+	// Max bounds the new clients: one that is listed and not published yet
+	// is skipped with a warning when Max listed clients have a place. One
+	// that is published keeps its place, so more than Max can be published
+	// at a time. [ClientsConfig.KnownLimit] bounds what accumulates over
+	// time.
 	Max int `yaml:"MAX"`
 	// AwayTimeout is how long a client may be absent from the poll
 	// before presence flips to not_home, in seconds. Below
@@ -283,8 +284,8 @@ type ClientsConfig struct {
 	SignalSensor bool `yaml:"SIGNAL_SENSOR"`
 }
 
-// ManyClients is the number of published clients from which on Home
-// Assistant gets sluggish.
+// ManyClients is the value above which CLIENTS.MAX draws a warning
+// (CONCEPT.md §7.2).
 const ManyClients = 500
 
 // KnownLimit is how many clients keep their topics and entities, those
@@ -295,6 +296,9 @@ func (c *ClientsConfig) KnownLimit() int { return max(ManyClients, 2*c.Max) }
 // ControlsConfig selects which write-back entities are exposed. With
 // Enable false the daemon is strictly read-only, which pairs with a
 // read-only UniFi admin for the API key.
+//
+// GuestAuthorize and ClientBlock act on published clients, so they have no
+// effect while [ClientsConfig.Enable] is false.
 type ControlsConfig struct {
 	Enable bool `yaml:"ENABLE"`
 

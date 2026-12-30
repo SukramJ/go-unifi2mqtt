@@ -6,9 +6,9 @@
   for the lists of the classic API, counted after decompression. A larger one
   is an error of that poll.
 - **A `Retry-After` of the console counts up to 15 minutes**, for a refused
-  classic login up to 6 hours. A command ends after `HTTP_RETRIES` + 1 times
-  `HTTP_TIMEOUT` plus one minute (280 seconds with the defaults, 15 minutes at
-  most), and the next one runs.
+  classic login up to 6 hours. A command ends after (`HTTP_RETRIES` + 1) ×
+  (`HTTP_TIMEOUT` + 1 minute), 280 seconds with the defaults and 15 minutes at
+  most, and the next one runs.
 - **`CA_FILE` turns the verification of the console's certificate on**,
   whatever `VERIFY_TLS` says. Until now it was not read while `VERIFY_TLS` was
   off, its default. **What to do** if the bridge no longer connects: name the
@@ -17,14 +17,18 @@
 - **A command has to name something the bridge publishes**: block and
   authorize a client that passed the filters since the start, locate and
   restart a device of the site, power-cycle one of its PoE ports, switch an
-  SSID of the console's catalogue. Anything else is refused as
-  `command-target-unknown`. **What to know:** the console lists connected
-  clients only, so a client that is blocked while the bridge restarts can
-  afterwards be unblocked only on the console.
+  SSID the console has listed since the start. Anything else is refused as
+  `command-target-unknown`. **What to know:** with `CLIENTS.ENABLE: false` no
+  client is published, so a block command sent over MQTT, which worked there
+  until now, is refused; there was no switch for it in Home Assistant. The
+  bridge reads the list of connected clients, and a blocked client may be
+  missing from it (not verified against a console): one that is blocked while
+  the bridge restarts may afterwards have to be unblocked on the console.
 - **A device keeps its entities through a list that lacks it once**: they are
   removed when three device polls in a row did not list the device and two
-  `REFRESH_DEVICES` have passed (three minutes with the defaults). A list
-  without any device removes nothing; the log says
+  `REFRESH_DEVICES` have passed since the first of them. With the defaults that
+  is two to three minutes after the first list without the device; it can take
+  one more poll. A list without any device removes nothing; the log says
   `coordinator.device_list_empty`. A device that is new or back gets its
   entities at once instead of within the hour.
 - **The number of clients that keep topics and entities is bounded**: 500, or
@@ -36,9 +40,11 @@
 ## Fixed
 
 - **A command the classic API refuses counts as failed** (block a client,
-  locate a device, switch an SSID): the console reports it in the body of a
-  200, which was not read. An expired session is renewed and the command sent
-  once more; any other refusal is logged and reported as `command-refused`.
+  locate a device, switch an SSID): an error in the body of a 200, the form
+  known from an expired session, is now read for commands too. An expired
+  session is renewed and the command sent once more; any other error is logged
+  and reported as `command-refused`. That a console reports other refusals in
+  this form is not verified.
 - Ids are escaped in every request path, and a request whose path has an empty
   or a dot segment is not sent.
 - A device whose detail request failed keeps the entities of its ports and

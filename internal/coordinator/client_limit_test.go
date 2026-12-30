@@ -208,3 +208,39 @@ func TestFailedRemovalLeavesTheClientKnown(t *testing.T) {
 		}
 	})
 }
+
+// A removal the broker did not take is completed by the next poll that
+// reaches it, also when no further client needs the place.
+func TestFailedRemovalIsCompletedByTheNextPoll(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, clientConfig(t, "  MAX: 300\n"))
+		all := make([]model.Client, 0, 601)
+		for i := range 601 {
+			all = append(all, wireless(fmt.Sprintf("02:00:00:00:%02x:%02x", i/256, i%256)))
+		}
+		h.pollClients(t, all[:300]...)
+		time.Sleep(time.Hour)
+		h.pollClients(t, all[300:600]...)
+
+		h.broker.mu.Lock()
+		h.broker.fail = errors.New("the broker is away")
+		h.broker.mu.Unlock()
+		h.pollClients(t, all[301:]...)
+		h.broker.mu.Lock()
+		h.broker.fail = nil
+		h.broker.mu.Unlock()
+
+		// The new client has left again: nobody asks for the place.
+		h.pollClients(t, all[300:600]...)
+		if _, known := h.c.clients[all[0].Key()]; known || len(h.c.clients) != 599 {
+			t.Errorf("%d clients are known, the one being removed among them: %v", len(h.c.clients), known)
+		}
+		for _, prefix := range []string{"unifi/status/default/client/", "homeassistant/"} {
+			if got := h.broker.retainedClients(prefix); len(got) != 599 || got[all[0].Key()] {
+				t.Errorf("%s: %d clients are retained, the one being removed among them: %v", prefix, len(got), got[all[0].Key()])
+			}
+		}
+	})
+}

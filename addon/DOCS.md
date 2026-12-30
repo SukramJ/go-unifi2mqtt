@@ -189,7 +189,9 @@ individually what Home Assistant may do.
 | `controls_wlan_enable` | `false` | **yes** | switch per SSID |
 
 Turning a classic-only control on without `classic_enable` is a startup
-error rather than a silently dead entity.
+error rather than a silently dead entity. `controls_guest_authorize` and
+`controls_client_block` act on published clients: they have no effect
+while `clients_enable` is off.
 
 > **Anyone who can publish to your broker can restart your network
 > hardware.** Restrict write access with a broker ACL before enabling

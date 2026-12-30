@@ -41,9 +41,15 @@ type clientState struct {
 	// attributes stay published rather than vanishing.
 	client model.Client
 	// blocked is set while the client is blocked by a command of this
-	// run. Its last record says otherwise: a blocked client is not listed
-	// any more. It keeps the client known, which unblocking it needs.
+	// run. The lists read are those of connected clients: a blocked one
+	// may drop out of them, and its last record then still says unblocked
+	// (not verified against a console). It keeps the client known, which
+	// unblocking it needs.
 	blocked bool
+	// retiring is set while the removal of the client is not through: the
+	// broker did not take all of it. Every poll tries again until the
+	// client is gone or listed again.
+	retiring bool
 }
 
 // refreshClients polls the client list, applies the filters and
@@ -111,6 +117,8 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 // Clients named in INCLUDE_MACS are exempt on both sides: their number is
 // the operator's choice.
 func (c *Coordinator) makeRoom(ctx context.Context, filter *clientFilter, kept []model.Client) []model.Client {
+	c.finishRetiring(ctx, kept)
+
 	limit := c.cfg.Clients.KnownLimit()
 	c.mu.RLock()
 	total := len(c.clients)
@@ -146,9 +154,32 @@ func (c *Coordinator) makeRoom(ctx context.Context, filter *clientFilter, kept [
 	return kept
 }
 
-// retireOldest removes the client that is away the longest, with its
-// entities and topics, and reports whether there was one. A client that is
-// blocked stays, or nothing could unblock it.
+// finishRetiring completes the removals the broker did not take before. A
+// client that is listed again is not removed, [Coordinator.trackPresent]
+// announces it anew.
+func (c *Coordinator) finishRetiring(ctx context.Context, listed []model.Client) {
+	c.mu.RLock()
+	var open []string
+	for key := range c.clients {
+		if st := c.clients[key]; st.retiring && !st.blocked {
+			open = append(open, key)
+		}
+	}
+	c.mu.RUnlock()
+	slices.Sort(open)
+	for _, key := range open {
+		if slices.ContainsFunc(listed, func(cl model.Client) bool { return cl.Key() == key }) {
+			continue
+		}
+		if !c.retire(ctx, key) {
+			return
+		}
+	}
+}
+
+// retireOldest removes the client that is away the longest and reports
+// whether it did. A client that is blocked stays, or nothing could unblock
+// it.
 func (c *Coordinator) retireOldest(ctx context.Context, filter *clientFilter) bool {
 	oldest := ""
 	c.mu.RLock()
@@ -162,34 +193,38 @@ func (c *Coordinator) retireOldest(ctx context.Context, filter *clientFilter) bo
 			oldest = key
 		}
 	}
-	configs := c.announcedClients[oldest]
 	c.mu.RUnlock()
-	if oldest == "" {
-		return false
-	}
+	return oldest != "" && c.retire(ctx, oldest)
+}
+
+// retire removes a known client with its entities and topics, and reports
+// whether the broker took all of it. If not, the client stays known and
+// marked as retiring.
+func (c *Coordinator) retire(ctx context.Context, key string) bool {
+	c.mu.Lock()
+	st := c.clients[key]
+	st.retiring = true
+	c.clients[key] = st
+	delete(c.clientsDiscovered, key)
+	configs := c.announcedClients[key]
+	c.mu.Unlock()
 
 	// The entities first: their state must not disappear under them.
-	// Whatever the broker does not take leaves the client known, so the
-	// next poll tries again; if the client is back before that, it is
-	// announced anew.
-	c.mu.Lock()
-	delete(c.clientsDiscovered, oldest)
-	c.mu.Unlock()
 	err := c.pub.retractConfigs(ctx, configs)
 	if err == nil {
-		err = c.pub.retract(ctx, c.topics.clientPrefix(oldest))
+		err = c.pub.retract(ctx, c.topics.clientPrefix(key))
 	}
 	if err != nil {
 		c.log.Warn("coordinator.client_retire_failed",
-			slog.String("client", oldest), slog.String("err", err.Error()))
+			slog.String("client", key), slog.String("err", err.Error()))
 		return false
 	}
 	c.mu.Lock()
-	delete(c.clients, oldest)
-	delete(c.announcedClients, oldest)
+	delete(c.clients, key)
+	delete(c.announcedClients, key)
 	c.mu.Unlock()
 	c.log.Info("coordinator.client_retired",
-		slog.String("client", oldest),
+		slog.String("client", key),
 		slog.String("reason", "away the longest of too many known clients"))
 	return true
 }
@@ -212,6 +247,7 @@ func (c *Coordinator) trackPresent(ctx context.Context, cl *model.Client, now ti
 	st := c.clients[key]
 	st.lastSeen = now
 	st.home = true
+	st.retiring = false
 	st.client = *cl
 	c.clients[key] = st
 	// Keyed on its own latch rather than on "have we seen this client

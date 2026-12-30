@@ -413,7 +413,9 @@ const maxCommandTime = 15 * time.Minute
 
 // commandTimeout is how long one command may take before the next one gets
 // its turn: every attempt HTTP_RETRIES allows with its full HTTP_TIMEOUT,
-// and a minute after each, the longest ordinary backoff (CONCEPT.md §8.4).
+// and a minute more for each. The ordinary backoff (CONCEPT.md §8.4) fits:
+// it starts at a second and doubles, so only the seventh wait reaches its
+// cap of a minute, which up to a quarter of jitter can exceed.
 // What it cuts short is a console that asks for a longer wait.
 func commandTimeout(cfg *config.Config) time.Duration {
 	attempts, each := cfg.HTTPRetries+1, cfg.HTTPTimeoutDuration()+time.Minute
@@ -511,7 +513,7 @@ var (
 	errUnknownDevice  = diag.TargetUnknown(errors.New("coordinator: no device with that MAC in the current poll"))
 	errUnknownPort    = diag.TargetUnknown(errors.New("coordinator: the device has no PoE port with that number"))
 	errUnknownClient  = diag.TargetUnknown(errors.New("coordinator: this run has published no client with that key"))
-	errUnknownWLAN    = diag.TargetUnknown(errors.New("coordinator: no SSID, or more than one, with that id in the catalogue"))
+	errUnknownWLAN    = diag.TargetUnknown(errors.New("coordinator: no SSID, or more than one, with that id listed since the start"))
 	errUnknownCommand = errors.New("coordinator: unknown command")
 )
 

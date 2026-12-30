@@ -207,9 +207,9 @@ CONTROLS:
   DEVICE_RESTART: true # Button: restart an adopted device
   PORT_POWER_CYCLE: true # Button per PoE port: power-cycle
   DEVICE_LOCATE: false # Switch: flash the device's locate LED (classic API)
-  CLIENT_BLOCK: false # Switch per client: block/unblock (classic API)
+  CLIENT_BLOCK: false # Switch per client: block/unblock (classic API; needs CLIENTS.ENABLE)
   WLAN_ENABLE: false # Switch per WLAN: enable/disable (classic API)
-  GUEST_AUTHORIZE: true # Button per client: authorize guest access
+  GUEST_AUTHORIZE: true # Button per guest: authorize guest access (needs CLIENTS.ENABLE)
 
 # ---------------------------------------------------------------------------
 # Web UI (optional status / health dashboard)

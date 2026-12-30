@@ -203,9 +203,9 @@ type Coordinator struct {
 	// wlanIDs is every SSID id the WLAN catalogue reported in this run,
 	// for the migration sweep's ownership test.
 	wlanIDs map[string]bool
-	// wlanByID is the latest catalogue record per SSID id, which the
-	// one-time re-point of 1.x discovery configs renders an SSID switch
-	// from (repoint.go).
+	// wlanByID is the latest catalogue record per SSID id listed in this
+	// run, which the one-time re-point of 1.x discovery configs renders an
+	// SSID switch from (repoint.go) and a command's id is looked up in.
 	wlanByID map[string]model.WLAN
 	// windowMu serialises the snapshot windows over the discovery
 	// prefix. The orphan reconcile and the 1.x re-point both open one,
@@ -247,10 +247,11 @@ type Coordinator struct {
 	// interval.
 	nudgeDevices chan struct{}
 	nudgeClients chan struct{}
-	// nudgeStatic serves the two controls whose state the *static* loop
-	// owns: the locate LED and the SSID toggle. Nudging the device loop
-	// for those republishes a snapshot the device loop never refreshed,
-	// which looks like a working nudge and is not one.
+	// nudgeStatic pulls the *static* loop forward, for what it alone does:
+	// the state of the locate LED and the SSID toggle after a command
+	// (nudging the device loop for those republishes a snapshot it never
+	// refreshed), the entities of a device that is new or back, those a
+	// regained capability brings, and all of them after a broker reconnect.
 	nudgeStatic chan struct{}
 
 	// --- the go-hamqtt planes (plane.go) ---

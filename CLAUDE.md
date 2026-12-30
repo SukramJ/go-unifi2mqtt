@@ -447,7 +447,8 @@ doubling.
   update. Every feature it powers must degrade gracefully: if the
   classic client is disabled or failing, the daemon keeps running on the
   official surface with those entities absent, never crashing.
-- **Rate limits are real.** Honour `429` + `Retry-After`; do not fan out
+- **Rate limits are real.** Honour `429` + `Retry-After`, up to its cap (15
+  minutes per wait, 6 hours for a refused classic login); do not fan out
   a per-device statistics call for every device on every tick without a
   bounded worker pool.
 - **`_id` vs MAC.** The Integration API keys objects by UUID, the

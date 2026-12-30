@@ -6,6 +6,7 @@ package unifi_test
 import (
 	"compress/gzip"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,4 +139,20 @@ func TestRetryAfterOfALoginIsCapped(t *testing.T) {
 			t.Errorf("logins at minutes %v, want %v", got, want)
 		}
 	})
+}
+
+// A command whose answer is too large was carried out: the error names the
+// size, and the command is not sent again.
+func TestOversizedCommandAnswerNamesTheSize(t *testing.T) {
+	t.Parallel()
+
+	url, requests := jsonString(t, 9<<20)
+	var raw []byte
+	err := newTransport(t, url, 1).Do(t.Context(), unifi.Request{Method: http.MethodPost, Path: "/x", Raw: &raw})
+	if !errors.Is(err, unifi.ErrResponseTooLarge) || !strings.Contains(err.Error(), "8388608 bytes") {
+		t.Errorf("error = %v, want one that names the limit of 8388608 bytes", err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Errorf("made %d requests, want 1", got)
+	}
 }

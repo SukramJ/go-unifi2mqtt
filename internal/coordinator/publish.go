@@ -259,8 +259,8 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 
 	p.mu.Lock()
 	p.lastConfig[topic] = entry{payload: payload}
-	// Recorded only now, and kept: what the broker accepted,
-	// never what was merely attempted. configs answers "is this a live
+	// Recorded only now: what the broker accepted, never what was merely
+	// attempted. configs answers "is this a live
 	// entity of ours" and is recorded before the send, because change
 	// detection suppresses the send while the entity stays claimed;
 	// published answers "did this process ever put that topic on the
@@ -269,7 +269,11 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 	// republish needs no record here — the send it was deduplicated
 	// against is the one that made it.
 	//
-	// This is go-hamqtt's discipline, stated there in the same words.
+	// Recording only what the broker accepted is go-hamqtt's discipline
+	// (its publisher.Runtime records a claim after the publish, never before).
+	// Giving up the claims of a client removed for good is this
+	// repository's own exception, see [publisher.retractConfigs]:
+	// go-hamqtt keeps every claim.
 	p.published[topic] = true
 	p.mu.Unlock()
 	return nil

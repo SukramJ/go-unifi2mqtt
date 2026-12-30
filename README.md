@@ -192,10 +192,13 @@ unifi/set/<site>/wlan/<id>/enabled                    ← true | false
 ```
 
 A command has to name an object the bridge has published since its start: a
-device of the site, a PoE port of it, an SSID of the console's catalogue, or a
-client that passed the filters. Anything else is refused. The console lists
-connected clients only, so a client that is blocked while the bridge restarts
-can afterwards be unblocked only on the console.
+device of the site, a PoE port of it, an SSID the console has listed, or a
+client that passed the filters. Anything else is refused. So blocking and
+authorizing a client need `CLIENTS.ENABLE`; without it no client is published,
+and there is no switch or button for one either. The bridge reads the list of
+connected clients, and a blocked client may be missing from it (not verified
+against a console): one that is blocked while the bridge restarts may
+afterwards have to be unblocked on the console.
 
 `bridge` sits beside the sites as a literal item, so a site whose
 reference is `bridge`, `alarm`, `security`, `system` or one of the
