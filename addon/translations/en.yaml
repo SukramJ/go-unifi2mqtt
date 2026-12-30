@@ -191,8 +191,8 @@ configuration:
   clients_max:
     name: Maximum clients
     description: >-
-      Hard cap. If more clients match, the rest are skipped and a warning
-      names how many.
+      Cap for new clients. If more match, the rest are skipped and a warning
+      names how many; a client already published keeps its place.
   clients_away_timeout:
     name: Away after (seconds)
     description: >-

@@ -748,8 +748,10 @@ therefore **mandatory machinery**, not a convenience.
 4. `TYPES`, `NETWORKS`, `VLANS`, `SSIDS`: every **non-empty** list must match
    (AND across dimensions, OR within one). An empty list means no restriction
    on that dimension.
-5. `MAX` — hard cap. Once reached, further clients are skipped with a
-   **single warning per poll cycle**, not silently dropped.
+5. `MAX` — cap for clients that are not published yet. Once reached, further
+   ones are skipped with a **single warning per poll cycle**, not silently
+   dropped. A published client the console lists keeps its place, also when
+   that makes more than `MAX`: leaving it out would show it as away.
 
 Example — "every wireless client on the IoT VLAN, but never the printer":
 
@@ -771,6 +773,18 @@ engine with expressions would be overkill for a configuration field.
 truncation. Without that, API ordering would decide which 50 of 80 clients
 get entities — and it changes on every poll, which HA answers with entities
 constantly appearing and disappearing.
+
+**Total:** a client that leaves keeps its topics and entities, and a phone may
+come with a new MAC address every time. So the number of known clients is
+bounded: 500 (the value above which `MAX` draws a warning, §7.2) or
+2 × `MAX`, whichever is more. For a new client beyond it the one away the
+longest is removed with its configs and status items; what the broker does not
+take is tried again with every client poll. Clients named in
+`INCLUDE_MACS` and blocked ones are never removed; while there is nobody to
+remove, the new client is left out with a warning (`coordinator.clients_full`).
+The bound holds for one run: configs of an earlier run are not this process's
+to clear (§6.5). A locally administered address alone does not leave a client
+out: nothing tells one that changes from one that stays.
 
 ### 6.4 Presence semantics
 
@@ -802,7 +816,16 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
 
   *Within a run*, the coordinator remembers which `config` topics each object
   published and clears (empty retained message) those whose object
-  disappeared — a device removed from the site, a port that vanished.
+  disappeared — a device removed from the site, a port that vanished. A
+  device is removed when three device polls in a row did not list it and two
+  `REFRESH_DEVICES` have passed since the first of them. A list without any
+  device removes nothing and does not count: it is far more often a permission
+  problem than an empty site. So the last device of a site keeps its entities
+  until its configs are cleared by hand. A device that is new or back is
+  announced at once. Ports and radios of a device whose detail request failed
+  stay. Until a missing device is removed its status items keep their last
+  values, `online` included: it can read `true` for a device the console no
+  longer lists, and without a time limit while the list is empty.
 
   *Across runs*, that memory does not exist. A config written by an earlier
   version under a different key, by a device unplugged while the daemon was
@@ -817,10 +840,11 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   whose entity it is. It may clear a retained config only if *this process*
   published that exact topic since it started — `hass.Claims{Published,
   Announced}`, where `Published` is every config topic the broker accepted and
-  `Announced` the subset still claimed as a live entity. `Published` only ever
-  grows: a retraction does not un-claim, which is what lets a retraction that
-  did not stick be retried. A config this process never published is **not ours
-  to delete, whatever it looks like.**
+  `Announced` the subset still claimed as a live entity. A retraction does not
+  un-claim, which is what lets a retraction that did not stick be retried. The
+  one exception is a client removed for good (§6.3): once the broker took the
+  retractions, its topics leave `Published`. A config this process never
+  published is **not ours to delete, whatever it looks like.**
 
   The payload cannot answer it, because it does not separate two instances of
   this daemon. A state topic here is `<name>/status/<site>/…`; the name is
@@ -943,12 +967,13 @@ production:
 | `CLIENTS.SSIDS` non-empty ⇒ `CLASSIC_ENABLE`                             | error     |
 | `CLIENTS.VLANS`/`NETWORKS` non-empty                                     | fine — works officially via IP-subnet mapping (§2.2) |
 | `CONTROLS.CLIENT_BLOCK`/`WLAN_ENABLE`/`DEVICE_LOCATE` ⇒ `CLASSIC_ENABLE` | error     |
+| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so it has no entity and its commands are refused |
 | `MQTT_TLS_INSECURE` or `MQTT_TLS_CA` without `MQTT_TLS`                  | warning   |
 | `MQTT_TLS` with `MQTT_PORT` 1883 written out (left out, it is 8883)      | warning   |
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |
 | `MQTT_SERVER` not a bare host name / IP address                          | error     |
 | `MQTT_SSL` / `MQTT_SSL_INSECURE` set (renamed to `MQTT_TLS*`)            | error     |
-| `VERIFY_TLS: false`                                                      | warning (once at startup) |
+| `VERIFY_TLS: false` without `CA_FILE`                                    | warning (once at startup) |
 | `CLIENTS.AWAY_TIMEOUT < 2 × REFRESH_CLIENTS`                             | warning   |
 | any `REFRESH_*` below 5 s                                                | error (rate-limit protection) |
 | `CLIENTS.MAX` > 500                                                      | warning   |
@@ -1033,11 +1058,15 @@ a broker that lost its retained store. The key is ignored if still set.
 
 ### 8.4 Rate limits and backoff
 
-- `429` → wait as long as `Retry-After` says, warn, try again.
-- `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) with
-  jitter.
+- `429` → wait as long as `Retry-After` says, at most 15 minutes, warn, try
+  again.
+- `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) plus up
+  to 25 % jitter.
 - Both are tried `HTTP_RETRIES` times; then the request has failed and the
   loop goes on at its normal cadence.
+- A command as a whole ends after (`HTTP_RETRIES` + 1) × (`HTTP_TIMEOUT` +
+  1 minute), at most 15 minutes, so that one held up by the console does not
+  hold the ones behind it.
 - `401`/`403` at startup → **the daemon ends** with that error: the
   credentials or the role behind them are wrong.
 - `401`/`403` in a poll loop later on → the loop skips more and more of its
@@ -1051,7 +1080,8 @@ a broker that lost its retained store. The key is ignored if still set.
   counts once for all capabilities, also when it was the re-login of a
   single call. UniFi OS locks an account after too many failed logins, so
   the next try waits 15 minutes, then twice as long each time, up to 6
-  hours, or as long as `Retry-After` says when that is longer. Commands do
+  hours, or as long as `Retry-After` says when that is longer, 6 hours at
+  most there too. Commands do
   not log in meanwhile; they are rejected with the reason. The entities stay.
 
 ---
@@ -1086,12 +1116,14 @@ permanently.
   serve a self-signed certificate on their LAN IP. The daemon warns about it
   once at startup. `CA_FILE` is the documented better alternative: trust the
   console's own certificate as an additional root and keep full verification.
+  Setting it turns verification on, whatever `VERIFY_TLS` says.
 - **No secrets in logs, topics or the web UI** (§7.3). Even HTTP-layer error
   messages are filtered before logging — a `*url.Error` can contain the full
   URL including its query.
 - **Command topics carry no authorisation:** whoever may write to the broker
   can restart devices. That is inherent — the control belongs in the broker
-  ACL, and the README says so.
+  ACL, and the README says so. A command reaches only objects the bridge has
+  published since its start, so a client the filters leave out is out of reach.
 - **Web UI binds to `127.0.0.1` by default** with optional basic auth. The
   add-on binds `0.0.0.0` and serves the Ingress proxy only
   (`WEB_ALLOWED_PEERS`), unless a user and a password are set.
@@ -1149,7 +1181,7 @@ connection that failed or came back, and for a command that failed.
 | `SITE` matches no site; the site's reference is a reserved topic level  | `site-not-found`, `site-reserved` |
 | the console reports a version below the supported floor (a hint)        | `console-version-untested` |
 | the classic login is refused, or asks for a second factor               | `classic-login-failed`, `classic-2fa-required` |
-| a command: topic not routable, object unknown, classic layer off, `4xx`, queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
+| a command: topic not routable, object unknown, classic layer off, `4xx` or an error in the body of a `200` (classic API), queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
 
 What the console says in an error body is quoted, not interpreted, apart
 from the classic API's `meta.msg` for an expired session and a second

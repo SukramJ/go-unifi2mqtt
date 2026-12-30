@@ -263,6 +263,11 @@ func (b topicBuilder) client(key, valueKey string) string {
 	return b.status(b.site, "client", sanitiseSegment(key), valueKey)
 }
 
+// clientPrefix is the prefix of every status item of one client.
+func (b topicBuilder) clientPrefix(key string) string {
+	return b.status(b.site, "client", sanitiseSegment(key)) + "/"
+}
+
 // clientCommand returns a client command item.
 func (b topicBuilder) clientCommand(key, valueKey string) string {
 	return b.set(b.site, "client", sanitiseSegment(key), valueKey)

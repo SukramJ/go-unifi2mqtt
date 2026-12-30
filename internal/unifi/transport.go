@@ -36,6 +36,25 @@ import (
 // otherwise land megabytes of markup in a log line.
 const maxErrorBodyBytes = 8 << 10
 
+// How much of one response is read, counted after decompression, because
+// that is what lands in memory.
+//
+// MaxResponseBytes is the limit of a request that names none. The largest
+// answer of the Integration API is a page of 200 objects: this leaves
+// 40 KB for each. The largest object among its fixtures has 1.2 KB, but
+// those are hand-written (testdata/README.md of the integration package);
+// how large a console's objects get is not recorded in this repository.
+//
+// MaxListBytes is for the classic API's lists, which come in one piece
+// whatever the size of the site. It leaves 3 KB for each of 20,000
+// clients, the most the Integration API client reads of one list, or
+// 64 KB for each of 1,000 devices. How large the classic API's records
+// get is not recorded in this repository.
+const (
+	MaxResponseBytes = 8 << 20
+	MaxListBytes     = 64 << 20
+)
+
 // Doer is the subset of *http.Client the transport uses, so tests can
 // inject a stub without spinning up a server.
 type Doer interface {
@@ -51,11 +70,10 @@ type TransportConfig struct {
 	// Retries is the number of additional attempts after a transient
 	// failure. Zero means one attempt total.
 	Retries int
-	// VerifyTLS enables certificate verification.
+	// VerifyTLS enables certificate verification against the system roots.
 	VerifyTLS bool
 	// CAFile is an optional PEM bundle trusted in addition to the system
-	// roots. Only consulted when VerifyTLS is true — trusting an extra
-	// root while skipping verification entirely would be meaningless.
+	// roots. Naming one enables verification, also without VerifyTLS.
 	CAFile string
 	// Logger receives retry and rate-limit diagnostics.
 	Logger *slog.Logger
@@ -115,15 +133,16 @@ func NewTransport(cfg TransportConfig) (*Transport, error) {
 // so operators overwhelmingly run with verification off. That is an
 // explicit, warned-about choice (see config.Config.Warnings); CAFile is
 // the documented way to get verification back by trusting the console's
-// own certificate.
+// own certificate, and does so by itself: with verification off nothing
+// would read it.
 func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS12,
 		//nolint:gosec // G402: deliberate, operator-controlled opt-out for
 		// self-signed console certificates (VERIFY_TLS).
-		InsecureSkipVerify: !verify,
+		InsecureSkipVerify: !verify && caFile == "",
 	}
-	if !verify || caFile == "" {
+	if caFile == "" {
 		return cfg, nil
 	}
 
@@ -146,7 +165,9 @@ func buildTLSConfig(verify bool, caFile string) (*tls.Config, error) {
 type Request struct {
 	Method string
 	// Path is appended to the base URL, e.g.
-	// "/proxy/network/integration/v1/sites".
+	// "/proxy/network/integration/v1/sites". An id in it goes through
+	// [url.PathEscape]; a path with an empty segment, "." or "..", which
+	// that leaves alone, is refused.
 	Path string
 	// Query is optional; nil sends no query string.
 	Query url.Values
@@ -157,10 +178,18 @@ type Request struct {
 	// Out receives the decoded JSON response when non-nil. A nil Out
 	// discards the body, which is what actuator calls want.
 	Out any
+	// Raw receives the response body unread when non-nil. It is for a
+	// command whose answer has to be looked at: a body that is not the
+	// expected JSON is the caller's to judge, and no reason to send the
+	// command again.
+	Raw *[]byte
 	// NoRateLimitRetry hands a 429 back instead of waiting and repeating
 	// the request. For a login the repetition is one more attempt on an
 	// account the console is about to lock.
 	NoRateLimitRetry bool
+	// MaxBytes bounds the decompressed response; zero is
+	// [MaxResponseBytes].
+	MaxBytes int64
 }
 
 // BaseURL returns the console origin this transport talks to.
@@ -195,6 +224,9 @@ type ResponseMeta struct {
 
 // DoWithResponse is Do, additionally returning the response metadata.
 func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseMeta, error) {
+	if err := checkPath(req.Path); err != nil {
+		return nil, fmt.Errorf("unifi: %s: %w", req.Method, err)
+	}
 	backoff := time.Second
 
 	for attempt := 0; ; attempt++ {
@@ -223,10 +255,30 @@ func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseM
 	}
 }
 
+// checkPath refuses a path that does not name what its caller meant: an
+// id that is empty or a dot segment moves the request to another
+// endpoint.
+func checkPath(path string) error {
+	for seg := range strings.SplitSeq(strings.TrimPrefix(path, "/"), "/") {
+		switch seg {
+		case "", ".", "..":
+			return fmt.Errorf("request path %q has the segment %q", path, seg)
+		}
+	}
+	return nil
+}
+
+// errAnswerLost reports a command the console accepted by its status and
+// whose answer broke off. Sending it again could carry it out twice.
+var errAnswerLost = errors.New("the console's answer broke off")
+
 // retryable reports whether err is worth another attempt. A cancelled
 // context never is — the caller is shutting down.
 func retryable(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	if errors.Is(err, ErrResponseTooLarge) || errors.Is(err, errAnswerLost) {
 		return false
 	}
 	if apiErr, ok := errors.AsType[*APIError](err); ok {
@@ -238,13 +290,21 @@ func retryable(err error) bool {
 	return true
 }
 
+// maxRetryAfterWait bounds the wait a Retry-After puts before the next
+// attempt. The poll loop or the command that made the request stands
+// still meanwhile, so the limit is the one a loop's pause has for a
+// console that refuses it (maxRefusalPause of the coordinator); a loop
+// with a longer interval keeps its interval there.
+const maxRetryAfterWait = 15 * time.Minute
+
 // backoffFor picks the wait before the next attempt. A rate limit
-// carries the console's own answer in Retry-After, which always beats
-// our guess; everything else uses exponential backoff with jitter so a
-// fleet of restarted daemons does not resynchronise onto the console.
+// carries the console's own answer in Retry-After, which beats our guess
+// up to [maxRetryAfterWait]; everything else uses exponential backoff with
+// jitter so a fleet of restarted daemons does not resynchronise onto the
+// console.
 func backoffFor(err error, backoff time.Duration) time.Duration {
 	if after := retryAfter(err); after > 0 {
-		return after
+		return min(after, maxRetryAfterWait)
 	}
 	jitter := time.Duration(rand.Int64N(int64(backoff / 4))) //nolint:gosec // jitter, not cryptography
 	return backoff + jitter
@@ -279,6 +339,13 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 		// strip it down to the underlying cause before it reaches a log.
 		return nil, fmt.Errorf("unifi: %s %s: %w", req.Method, req.Path, unwrapURLError(err))
 	}
+	limit := req.MaxBytes
+	if limit <= 0 {
+		limit = MaxResponseBytes
+	}
+	// Over the decompressed body, and for the rest that is read only to
+	// keep the connection as well.
+	resp.Body = http.MaxBytesReader(nil, resp.Body, limit)
 	defer func() {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		_ = resp.Body.Close()
@@ -287,8 +354,22 @@ func (t *Transport) attempt(ctx context.Context, req Request) (*ResponseMeta, er
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, t.responseError(req, resp)
 	}
+	if req.Raw != nil {
+		body, err := io.ReadAll(resp.Body)
+		if _, over := errors.AsType[*http.MaxBytesError](err); over {
+			err = fmt.Errorf("%w %d bytes", ErrResponseTooLarge, limit)
+			return nil, fmt.Errorf("unifi: %s %s: read response: %w", req.Method, req.Path, &DecodeError{Err: err})
+		}
+		if err != nil {
+			return nil, fmt.Errorf("unifi: %s %s: %w: %w", req.Method, req.Path, errAnswerLost, err)
+		}
+		*req.Raw = body
+	}
 	if req.Out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(req.Out); err != nil {
+			if _, over := errors.AsType[*http.MaxBytesError](err); over {
+				err = fmt.Errorf("%w %d bytes", ErrResponseTooLarge, limit)
+			}
 			return nil, fmt.Errorf("unifi: %s %s: decode response: %w", req.Method, req.Path, &DecodeError{Err: err})
 		}
 	}
@@ -386,22 +467,20 @@ func parseErrorBody(raw []byte) (code, message string) {
 
 // parseRetryAfter reads the header in both its forms: delta-seconds and
 // an HTTP-date. An unparseable value yields zero, which makes the
-// caller fall back to normal backoff.
+// caller fall back to normal backoff. The result is at most
+// [maxRefusalPause], the longest pause anything here makes.
 func parseRetryAfter(v string) time.Duration {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0
 	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		if secs < 0 {
-			return 0
-		}
-		return time.Duration(secs) * time.Second
+	// A number too large for an int64 comes back as the largest one.
+	if secs, err := strconv.ParseInt(v, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		// Limited as a number: as a duration it may not fit any more.
+		return time.Duration(min(max(secs, 0), int64(maxRefusalPause/time.Second))) * time.Second
 	}
 	if when, err := http.ParseTime(v); err == nil {
-		if d := time.Until(when); d > 0 {
-			return d
-		}
+		return min(max(time.Until(when), 0), maxRefusalPause)
 	}
 	return 0
 }

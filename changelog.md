@@ -1,3 +1,58 @@
+# [Unreleased]
+
+## Changed
+
+- **Responses of the console have a size limit**: 8 MiB per response, 64 MiB
+  for the lists of the classic API, counted after decompression. A larger one
+  is an error of that poll.
+- **A `Retry-After` of the console counts up to 15 minutes**, for a refused
+  classic login up to 6 hours. A command ends after (`HTTP_RETRIES` + 1) ×
+  (`HTTP_TIMEOUT` + 1 minute), 280 seconds with the defaults and 15 minutes at
+  most, and the next one runs.
+- **`CA_FILE` turns the verification of the console's certificate on**,
+  whatever `VERIFY_TLS` says. Until now it was not read while `VERIFY_TLS` was
+  off, its default. **What to do** if the bridge no longer connects: name the
+  console's certificate in `CA_FILE` and set `HOST` to a name or address it
+  carries, or remove `CA_FILE`.
+- **A command has to name something the bridge publishes**: block and
+  authorize a client that passed the filters since the start, locate and
+  restart a device of the site, power-cycle one of its PoE ports, switch an
+  SSID the console has listed since the start. Anything else is refused as
+  `command-target-unknown`. **What to know:** with `CLIENTS.ENABLE: false` no
+  client is published, so a block command sent over MQTT, which worked there
+  until now, is refused; there was no switch for it in Home Assistant. The
+  bridge reads the list of connected clients, and a blocked client may be
+  missing from it (not verified against a console): one that is blocked while
+  the bridge restarts may afterwards have to be unblocked on the console.
+- **A device keeps its entities through a list that lacks it once**: they are
+  removed when three device polls in a row did not list the device and two
+  `REFRESH_DEVICES` have passed since the first of them. With the defaults that
+  is two to three minutes after the first list without the device; it can take
+  one more poll. A list without any device removes nothing; the log says
+  `coordinator.device_list_empty`. A device that is new or back gets its
+  entities at once instead of within the hour.
+- **The number of clients that keep topics and entities is bounded**: 500, or
+  twice `CLIENTS.MAX` if that is more, those away included. For a new client
+  beyond it the one away the longest is removed. Clients in `INCLUDE_MACS` and
+  clients blocked by a command are never removed. **What to do** if more than
+  that should stay: raise `CLIENTS.MAX`, or name them in `INCLUDE_MACS`.
+
+## Fixed
+
+- **A command the classic API refuses counts as failed** (block a client,
+  locate a device, switch an SSID): an error in the body of a 200, the form
+  known from an expired session, is now read for commands too. An expired
+  session is renewed and the command sent once more; any other error is logged
+  and reported as `command-refused`. That a console reports other refusals in
+  this form is not verified.
+- Ids are escaped in every request path, and a request whose path has an empty
+  or a dot segment is not sent.
+- A device whose detail request failed keeps the entities of its ports and
+  radios.
+- **A published client stays `home` while the console lists it**, also when
+  more clients join than `CLIENTS.MAX` allows. `MAX` now limits the new ones
+  only.
+
 # Version 3.6.0 (2026-12-30)
 
 ## Added

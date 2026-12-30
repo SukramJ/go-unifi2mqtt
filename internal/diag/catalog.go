@@ -53,10 +53,11 @@ const (
 	// CodeCapabilityUnavailable: a command needs the classic layer, which
 	// is off or degraded.
 	CodeCapabilityUnavailable diagreport.Code = "capability-unavailable"
-	// CodeCommandTargetUnknown: a command names a device or client that is
-	// not in the current poll.
+	// CodeCommandTargetUnknown: a command names a device, port, client or
+	// SSID the bridge has not published in this run.
 	CodeCommandTargetUnknown diagreport.Code = "command-target-unknown"
-	// CodeCommandRefused: the console refused the command (4xx).
+	// CodeCommandRefused: the console refused the command (4xx, or an
+	// error in the body of a 200).
 	CodeCommandRefused diagreport.Code = "command-refused"
 	// CodeCommandQueueFull: more commands arrived than the queue holds.
 	CodeCommandQueueFull diagreport.Code = "command-queue-full"
@@ -84,7 +85,7 @@ const (
 var (
 	issue      = diagreport.Guide{ID: diagreport.GuideReportIssue, Text: "Open an issue with this report."}
 	console    = diagreport.Guide{ID: GuideCheckConsole, Text: "Check HOST and PORT, that the console is powered and reachable from the bridge, and the bridge's DNS."}
-	tlsG       = diagreport.Guide{ID: GuideCheckTLS, Text: "The console's certificate was refused: set CA_FILE to the certificate that signed it, or VERIFY_TLS to false for the console's self-signed certificate."}
+	tlsG       = diagreport.Guide{ID: GuideCheckTLS, Text: "The console's certificate was refused: set CA_FILE to the certificate that signed it, or, to connect without verification, set VERIFY_TLS to false and no CA_FILE. HOST must be a name or address the certificate carries."}
 	apiKey     = diagreport.Guide{ID: GuideNewAPIKey, Text: "Create a new API key in UniFi Network → Settings → Control Plane → Integrations and set it as API_KEY."}
 	adminRole  = diagreport.Guide{ID: GuideAdminRole, Text: "Create the API key as an admin with full rights on this site; a read-only admin cannot use the controls."}
 	update     = diagreport.Guide{ID: GuideUpdateNetwork, Text: "Update UniFi Network on the console to 10.5 or newer, and check that HOST points to the console itself."}
@@ -118,7 +119,7 @@ func Catalog() diagreport.Catalog {
 		{Code: CodeClassicLoginFailed, Responsibility: diagreport.ResponsibilityUser, Summary: "The classic layer could not log in; site health, client details, PoE wattage and its controls are unavailable.", Steps: []diagreport.Guide{classicAcc}},
 		{Code: CodeClassic2FA, Responsibility: diagreport.ResponsibilityUser, Summary: "The classic layer's account requires two-factor authentication.", Steps: []diagreport.Guide{classic2FA}},
 		{Code: CodeCapabilityUnavailable, Responsibility: diagreport.ResponsibilityUser, Summary: "The command needs the classic layer, which is off or degraded.", Steps: []diagreport.Guide{classicOn}},
-		{Code: CodeCommandTargetUnknown, Responsibility: diagreport.ResponsibilityUser, Summary: "The command names a device or client the console did not report in the last poll.", Steps: []diagreport.Guide{waitPoll}},
+		{Code: CodeCommandTargetUnknown, Responsibility: diagreport.ResponsibilityUser, Summary: "The command names a device, port, client or SSID this bridge does not publish.", Steps: []diagreport.Guide{waitPoll}},
 		{Code: CodeCommandRefused, Responsibility: diagreport.ResponsibilityDevice, Summary: "The console refused the command.", Steps: []diagreport.Guide{cmdTarget, issue}},
 		{Code: CodeCommandQueueFull, Responsibility: diagreport.ResponsibilityUser, Summary: "More commands arrived than the bridge can queue; some were dropped.", Steps: []diagreport.Guide{slowDown}},
 	} {

@@ -442,3 +442,21 @@ func TestHASSBirthTopic(t *testing.T) {
 		}
 	}
 }
+
+// CA_FILE brings verification back by itself; the warning that asks for it
+// must not appear beside it.
+func TestCAFileTurnsVerificationOn(t *testing.T) {
+	t.Parallel()
+
+	for _, yaml := range []string{"CA_FILE: /ca.pem\n", "VERIFY_TLS: false\nCA_FILE: /ca.pem\n", "VERIFY_TLS: true\n"} {
+		cfg, err := loadYAML(t, minimal+yaml, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", yaml, err)
+		}
+		for _, w := range cfg.Warnings() {
+			if strings.Contains(w, "not verified") {
+				t.Errorf("%q: warned %q", yaml, w)
+			}
+		}
+	}
+}

@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	hapub "sukramj.dev/go-hamqtt/publisher"
 
+	"github.com/SukramJ/go-unifi2mqtt/internal/config"
 	"github.com/SukramJ/go-unifi2mqtt/internal/diag"
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 )
@@ -404,6 +407,24 @@ func (c *Coordinator) commandLoop(ctx context.Context) error {
 	}
 }
 
+// maxCommandTime bounds [commandTimeout] whatever the settings say; it is
+// the longest wait the transport takes from a Retry-After.
+const maxCommandTime = 15 * time.Minute
+
+// commandTimeout is how long one command may take before the next one gets
+// its turn: every attempt HTTP_RETRIES allows with its full HTTP_TIMEOUT,
+// and a minute more for each. The ordinary backoff (CONCEPT.md §8.4) fits:
+// it starts at a second and doubles, so only the seventh wait reaches its
+// cap of a minute, which up to a quarter of jitter can exceed.
+// What it cuts short is a console that asks for a longer wait.
+func commandTimeout(cfg *config.Config) time.Duration {
+	attempts, each := cfg.HTTPRetries+1, cfg.HTTPTimeoutDuration()+time.Minute
+	if each <= 0 || attempts > int(maxCommandTime/each) {
+		return maxCommandTime
+	}
+	return time.Duration(attempts) * each
+}
+
 // execute performs one command and triggers the follow-up poll.
 func (c *Coordinator) execute(ctx context.Context, cmd command) {
 	// The subject is the target, so the command's report finds these
@@ -414,7 +435,9 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 		slog.String("target", cmd.targetLabel()),
 	)
 
-	if err := c.dispatch(ctx, cmd); err != nil {
+	runCtx, cancel := context.WithTimeout(ctx, commandTimeout(c.cfg))
+	defer cancel()
+	if err := c.dispatch(runCtx, cmd); err != nil {
 		// Warn, with the request as it arrived (spec §3.3 and §11: a
 		// failed `set` is logged with topic, payload and the reason).
 		log.Warn("coordinator.command_failed",
@@ -433,27 +456,38 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 	c.scheduleRefresh(cmd)
 }
 
+// dispatch sends the command to the console. Every command names an
+// object this bridge publishes, which is looked up here: a topic can carry
+// any id, and the filters are the operator's word on which clients the
+// bridge has to do with.
 func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 	switch cmd.kind {
-	case cmdKindRestart:
-		id, ok := c.deviceIDFor(cmd.mac)
+	case cmdKindRestart, cmdKindPowerCycle, cmdKindLocate:
+		dev, ok := c.deviceFor(cmd.mac)
 		if !ok {
 			return errUnknownDevice
 		}
-		return c.src.RestartDevice(ctx, c.site.ID, id)
-
-	case cmdKindPowerCycle:
-		id, ok := c.deviceIDFor(cmd.mac)
-		if !ok {
-			return errUnknownDevice
+		switch cmd.kind {
+		case cmdKindRestart:
+			return c.src.RestartDevice(ctx, c.site.ID, dev.ID)
+		case cmdKindPowerCycle:
+			if !hasPoEPort(&dev, cmd.portIdx) {
+				return errUnknownPort
+			}
+			return c.src.PowerCyclePort(ctx, c.site.ID, dev.ID, cmd.portIdx)
+		default:
+			return c.src.SetLocate(ctx, c.site.ID, cmd.mac, cmd.on)
 		}
-		return c.src.PowerCyclePort(ctx, c.site.ID, id, cmd.portIdx)
-
-	case cmdKindLocate:
-		return c.src.SetLocate(ctx, c.site.ID, cmd.mac, cmd.on)
 
 	case cmdKindBlock:
-		return c.src.SetClientBlocked(ctx, c.site.ID, cmd.mac, cmd.on)
+		if !c.publishesClient(cmd.mac.String()) {
+			return errUnknownClient
+		}
+		if err := c.src.SetClientBlocked(ctx, c.site.ID, cmd.mac, cmd.on); err != nil {
+			return err
+		}
+		c.noteBlocked(cmd.mac.String(), cmd.on)
+		return nil
 
 	case cmdKindAuthorize:
 		id, ok := c.clientIDFor(cmd)
@@ -463,7 +497,11 @@ func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 		return c.src.AuthorizeGuest(ctx, c.site.ID, id, cmd.minutes)
 
 	case cmdKindWLAN:
-		return c.src.SetWLANEnabled(ctx, c.site.ID, cmd.id, cmd.on)
+		id, ok := c.wlanIDFor(cmd.id)
+		if !ok {
+			return errUnknownWLAN
+		}
+		return c.src.SetWLANEnabled(ctx, c.site.ID, id, cmd.on)
 
 	default:
 		return errUnknownCommand
@@ -473,21 +511,52 @@ func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 // Command dispatch errors.
 var (
 	errUnknownDevice  = diag.TargetUnknown(errors.New("coordinator: no device with that MAC in the current poll"))
-	errUnknownClient  = diag.TargetUnknown(errors.New("coordinator: no client with that key in the current poll"))
+	errUnknownPort    = diag.TargetUnknown(errors.New("coordinator: the device has no PoE port with that number"))
+	errUnknownClient  = diag.TargetUnknown(errors.New("coordinator: this run has published no client with that key"))
+	errUnknownWLAN    = diag.TargetUnknown(errors.New("coordinator: no SSID, or more than one, with that id listed since the start"))
 	errUnknownCommand = errors.New("coordinator: unknown command")
 )
 
-// deviceIDFor resolves a MAC to the API's device UUID, which actuator
-// calls need. Topics are keyed by MAC because UUIDs change on re-adopt
+// deviceFor resolves a MAC to the device, whose API UUID actuator calls
+// need. Topics are keyed by MAC because UUIDs change on re-adopt
 // (CONCEPT.md §3.4), so this lookup is the price of that choice.
-func (c *Coordinator) deviceIDFor(mac model.MAC) (string, bool) {
+func (c *Coordinator) deviceFor(mac model.MAC) (model.Device, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	d, ok := c.details[mac]
-	if !ok || d.ID == "" {
-		return "", false
+	return d, ok && d.ID != ""
+}
+
+// hasPoEPort reports whether the device has a PoE port with that number,
+// the ports a power-cycle button is announced for.
+func hasPoEPort(d *model.Device, idx int) bool {
+	return slices.ContainsFunc(d.Ports, func(p model.Port) bool { return p.Idx == idx && p.PoE != nil })
+}
+
+// publishesClient reports whether this run has published the client: it
+// passed the filters at least once. One that is away still counts, a
+// blocked client is.
+func (c *Coordinator) publishesClient(key string) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	_, ok := c.clients[key]
+	return ok
+}
+
+// wlanIDFor resolves the id level of an SSID's topic to the console's own
+// id, which may have characters the topic replaces. Ids that share one
+// topic name no SSID.
+func (c *Coordinator) wlanIDFor(segment string) (string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	found, n := "", 0
+	for id := range c.wlanByID {
+		if sanitiseSegment(id) == segment {
+			found = id
+			n++
+		}
 	}
-	return d.ID, true
+	return found, n == 1
 }
 
 // clientIDFor resolves a client command to the API's client UUID.

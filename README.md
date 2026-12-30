@@ -191,6 +191,15 @@ unifi/set/<site>/client/<mac>/cmd/authorize           ← {} or {"minutes":60}
 unifi/set/<site>/wlan/<id>/enabled                    ← true | false
 ```
 
+A command has to name an object the bridge has published since its start: a
+device of the site, a PoE port of it, an SSID the console has listed, or a
+client that passed the filters. Anything else is refused. So blocking and
+authorizing a client need `CLIENTS.ENABLE`; without it no client is published,
+and there is no switch or button for one either. The bridge reads the list of
+connected clients, and a blocked client may be missing from it (not verified
+against a console): one that is blocked while the bridge restarts may
+afterwards have to be unblocked on the console.
+
 `bridge` sits beside the sites as a literal item, so a site whose
 reference is `bridge`, `alarm`, `security`, `system` or one of the
 function names (`connected`, `status`, `set`, `get`, `info`, `meta`,
@@ -404,7 +413,7 @@ they stay in memory. In a container, mount a volume and set
 | `console-version-untested` | you | UniFi Network is older than the verified 10.5 (the start succeeds) |
 | `classic-login-failed`, `classic-2fa-required` | you | the classic layer could not log in |
 | `capability-unavailable` | you | a command needs the classic layer, which is off or degraded |
-| `command-target-unknown` | you | a command names a device or client not in the last poll |
+| `command-target-unknown` | you | a command names a device, port, client or SSID the bridge has not published since its start |
 | `command-refused` | console | the console refused a command (its answer is in the report) |
 | `command-queue-full` | you | too many commands at once |
 | `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |
@@ -415,7 +424,9 @@ they stay in memory. In a container, mount a volume and set
   key. That is the recommended setup.
 - `VERIFY_TLS` is off by default because consoles serve a self-signed
   certificate on their LAN address. `CA_FILE` is the better fix: it
-  keeps verification on and trusts the console's own certificate.
+  turns verification on, whatever `VERIFY_TLS` says, and trusts the
+  console's own certificate. `HOST` must be a name or address that
+  certificate carries.
 - The broker connection is plaintext unless `MQTT_TLS` is on. For a
   broker with a private CA set `MQTT_TLS_CA` to its PEM bundle — the
   broker-side counterpart of `CA_FILE`, except that it replaces the

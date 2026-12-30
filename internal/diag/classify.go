@@ -55,9 +55,9 @@ const (
 	ClassicSubject = "classic"
 )
 
-// ErrTargetUnknown classes a command whose device or client is not in
-// the current poll.
-var ErrTargetUnknown = errors.New("command target not in the current poll")
+// ErrTargetUnknown classes a command whose device, port, client or SSID the
+// bridge does not publish.
+var ErrTargetUnknown = errors.New("command target not published")
 
 // marked is err with a class and its own text.
 type marked struct{ class, err error }
@@ -151,7 +151,8 @@ func commandCode(err error) (diagreport.Code, []string, bool) {
 	case errors.Is(err, unifi.ErrCapabilityUnavailable):
 		return CodeCapabilityUnavailable, ev, true
 	}
-	if ae, ok := errors.AsType[*unifi.APIError](err); ok && ae.Status >= 400 && ae.Status < 500 &&
+	// Below 400 it is the classic API's refusal in the body of a 200.
+	if ae, ok := errors.AsType[*unifi.APIError](err); ok && ae.Status < 500 &&
 		ae.Status != http.StatusUnauthorized && ae.Status != http.StatusForbidden && ae.Status != http.StatusTooManyRequests {
 		return CodeCommandRefused, ev, true
 	}

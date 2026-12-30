@@ -181,7 +181,7 @@ func (c *Client) ResolveSite(ctx context.Context, name string) (model.Site, erro
 // update flag, so this alone feeds most device sensors; ports, radios
 // and the uplink need [Client.Device] per device.
 func (c *Client) Devices(ctx context.Context, siteID string) ([]model.Device, error) {
-	raw, err := c.paginate[deviceOverview](ctx, c.path("/v1/sites/"+siteID+"/devices"))
+	raw, err := c.paginate[deviceOverview](ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/devices"))
 	if err != nil {
 		return nil, err
 	}
@@ -220,6 +220,7 @@ func (c *Client) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 				c.log.Warn("integration.device_detail_failed",
 					slog.String("device", devices[i].Name),
 					slog.String("err", err.Error()))
+				devices[i].DetailsMissing = true
 				return nil
 			}
 			// Everything comes from the richer payload except what the
@@ -247,7 +248,7 @@ func (c *Client) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 // Device fetches one device including its ports, radios and uplink.
 func (c *Client) Device(ctx context.Context, siteID, deviceID string) (model.Device, error) {
 	var d deviceDetails
-	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+siteID+"/devices/"+deviceID), nil, nil, &d); err != nil {
+	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+url.PathEscape(siteID)+"/devices/"+url.PathEscape(deviceID)), nil, nil, &d); err != nil {
 		return model.Device{}, err
 	}
 	return toDeviceDetails(&d, c.log), nil
@@ -260,7 +261,7 @@ func (c *Client) Device(ctx context.Context, siteID, deviceID string) (model.Dev
 // that is offline says nothing about it (CONCEPT.md §8.2).
 func (c *Client) DeviceStats(ctx context.Context, siteID, deviceID string) (model.DeviceStats, error) {
 	var s deviceStatistics
-	path := c.path("/v1/sites/" + siteID + "/devices/" + deviceID + "/statistics/latest")
+	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) + "/statistics/latest")
 	if err := c.do(ctx, http.MethodGet, path, nil, nil, &s); err != nil {
 		return model.DeviceStats{}, err
 	}
@@ -269,7 +270,7 @@ func (c *Client) DeviceStats(ctx context.Context, siteID, deviceID string) (mode
 
 // Clients lists the site's connected clients.
 func (c *Client) Clients(ctx context.Context, siteID string) ([]model.Client, error) {
-	raw, err := c.paginate[clientOverview](ctx, c.path("/v1/sites/"+siteID+"/clients"))
+	raw, err := c.paginate[clientOverview](ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/clients"))
 	if err != nil {
 		return nil, err
 	}
@@ -294,7 +295,7 @@ func (c *Client) Clients(ctx context.Context, siteID string) ([]model.Client, er
 // only its subnets: a transient failure on one VLAN must not take down
 // the whole catalogue.
 func (c *Client) Networks(ctx context.Context, siteID string) ([]model.Network, error) {
-	raw, err := c.paginate[networkOverview](ctx, c.path("/v1/sites/"+siteID+"/networks"))
+	raw, err := c.paginate[networkOverview](ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/networks"))
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +328,7 @@ func (c *Client) Networks(ctx context.Context, siteID string) ([]model.Network, 
 // network fetches one network including its IPv4 configuration.
 func (c *Client) network(ctx context.Context, siteID, networkID string) (model.Network, error) {
 	var n networkDetails
-	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+siteID+"/networks/"+networkID), nil, nil, &n); err != nil {
+	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+url.PathEscape(siteID)+"/networks/"+url.PathEscape(networkID)), nil, nil, &n); err != nil {
 		return model.Network{}, err
 	}
 	return toNetwork(&n, c.log), nil
@@ -335,7 +336,7 @@ func (c *Client) network(ctx context.Context, siteID, networkID string) (model.N
 
 // WLANs lists the site's SSID catalogue.
 func (c *Client) WLANs(ctx context.Context, siteID string) ([]model.WLAN, error) {
-	raw, err := c.paginate[wifiBroadcastOverview](ctx, c.path("/v1/sites/"+siteID+"/wifi/broadcasts"))
+	raw, err := c.paginate[wifiBroadcastOverview](ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/wifi/broadcasts"))
 	if err != nil {
 		return nil, err
 	}
@@ -350,13 +351,13 @@ func (c *Client) WLANs(ctx context.Context, siteID string) ([]model.WLAN, error)
 
 // RestartDevice reboots an adopted device.
 func (c *Client) RestartDevice(ctx context.Context, siteID, deviceID string) error {
-	path := c.path("/v1/sites/" + siteID + "/devices/" + deviceID + "/actions")
+	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) + "/actions")
 	return c.do(ctx, http.MethodPost, path, nil, deviceActionRequest{Action: "RESTART"}, nil)
 }
 
 // PowerCyclePort cuts and restores power on a PoE port.
 func (c *Client) PowerCyclePort(ctx context.Context, siteID, deviceID string, portIdx int) error {
-	path := c.path("/v1/sites/" + siteID + "/devices/" + deviceID +
+	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) +
 		"/interfaces/ports/" + strconv.Itoa(portIdx) + "/actions")
 	return c.do(ctx, http.MethodPost, path, nil, portActionRequest{Action: "POWER_CYCLE"}, nil)
 }
@@ -368,7 +369,7 @@ func (c *Client) AuthorizeGuest(ctx context.Context, siteID, clientID string, mi
 	if minutes > 0 {
 		body.TimeLimitMinutes = &minutes
 	}
-	path := c.path("/v1/sites/" + siteID + "/clients/" + clientID + "/actions")
+	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/clients/" + url.PathEscape(clientID) + "/actions")
 	return c.do(ctx, http.MethodPost, path, nil, body, nil)
 }
 

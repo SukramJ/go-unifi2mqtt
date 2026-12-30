@@ -198,8 +198,9 @@ configuration:
   clients_max:
     name: Höchstzahl Clients
     description: >-
-      Harte Obergrenze. Treffen mehr zu, werden die übrigen übersprungen
-      und eine Warnung nennt die Anzahl.
+      Obergrenze für neue Clients. Treffen mehr zu, werden die übrigen
+      übersprungen und eine Warnung nennt die Anzahl; ein bereits
+      veröffentlichter Client behält seinen Platz.
   clients_away_timeout:
     name: Abwesend nach (Sekunden)
     description: >-

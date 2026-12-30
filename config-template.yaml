@@ -31,12 +31,15 @@ SITE: default # Site to bridge; "default" on most installs
 # trusted certificate, or point CA_FILE at the console's own CA.
 VERIFY_TLS: false
 # CA_FILE: /etc/ssl/certs/unifi-ca.pem  # PEM bundle trusted in addition to
-#                                       # the system roots. Preferred over
-#                                       # VERIFY_TLS: false.
+#                                       # the system roots. Setting it turns
+#                                       # verification on, also with
+#                                       # VERIFY_TLS: false. HOST must be a
+#                                       # name or address the certificate
+#                                       # carries.
 
 # HTTP timeouts / retry behaviour against the console.
 HTTP_TIMEOUT: 10 # Per-request timeout (s)
-HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as Retry-After says)
+HTTP_RETRIES: 3 # Retries on 5xx, 429 and network errors (429 waits as long as Retry-After says, at most 15 min)
 
 # ---------------------------------------------------------------------------
 # Classic controller API (optional fallback)
@@ -175,8 +178,11 @@ CLIENTS:
   # Skip clients on guest networks regardless of the filters above.
   EXCLUDE_GUESTS: true
 
-  # Hard cap. Once this many clients are published, the rest are skipped with
-  # a warning instead of silently flooding the broker.
+  # Cap for new clients. Once this many clients are there, further ones are
+  # skipped with a warning; a client already published keeps its place. Clients
+  # that left stay as not_home, up to 500 clients in all (2x MAX if that is
+  # more); beyond that the one away the longest is removed. Clients in
+  # INCLUDE_MACS are never removed.
   MAX: 100
 
   # Seconds a client may stay absent from the poll before its presence flips
@@ -201,9 +207,9 @@ CONTROLS:
   DEVICE_RESTART: true # Button: restart an adopted device
   PORT_POWER_CYCLE: true # Button per PoE port: power-cycle
   DEVICE_LOCATE: false # Switch: flash the device's locate LED (classic API)
-  CLIENT_BLOCK: false # Switch per client: block/unblock (classic API)
+  CLIENT_BLOCK: false # Switch per client: block/unblock (classic API; needs CLIENTS.ENABLE)
   WLAN_ENABLE: false # Switch per WLAN: enable/disable (classic API)
-  GUEST_AUTHORIZE: true # Button per client: authorize guest access
+  GUEST_AUTHORIZE: true # Button per guest: authorize guest access (needs CLIENTS.ENABLE)
 
 # ---------------------------------------------------------------------------
 # Web UI (optional status / health dashboard)

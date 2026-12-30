@@ -202,56 +202,56 @@ func TestDiscoveryDisabled(t *testing.T) {
 func TestRemovedDeviceClearsItsEntities(t *testing.T) {
 	t.Parallel()
 
-	h := newHarness(t, hassConfig(t))
-	if err := h.c.refreshStatic(t.Context()); err != nil {
-		t.Fatalf("refreshStatic: %v", err)
-	}
-	if err := h.c.refreshDevices(t.Context()); err != nil {
-		t.Fatalf("refreshDevices: %v", err)
-	}
-
-	// Across every platform, not just sensor: the AP also has
-	// binary_sensor entities and all of them must be cleared.
-	apConfigs := map[string]bool{}
-	for topic := range h.broker.topicsWithPrefix("homeassistant/") {
-		if strings.Contains(topic, "unifi_00005e005303") {
-			apConfigs[topic] = true
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, hassConfig(t))
+		if err := h.c.refreshStatic(t.Context()); err != nil {
+			t.Fatalf("refreshStatic: %v", err)
 		}
-	}
-	if len(apConfigs) == 0 {
-		t.Fatal("the AP announced no entities to begin with")
-	}
-
-	// The AP is removed from the site.
-	h.src.mu.Lock()
-	h.src.devices = h.src.devices[:2]
-	h.src.mu.Unlock()
-
-	h.broker.reset()
-	if err := h.c.refreshDevices(t.Context()); err != nil {
-		t.Fatalf("refreshDevices: %v", err)
-	}
-
-	// An empty retained payload is how MQTT deletes a message and how
-	// Home Assistant is told the entity is gone.
-	var cleared int
-	h.broker.mu.Lock()
-	for _, m := range h.broker.msgs {
-		if strings.HasPrefix(m.topic, "homeassistant/") && strings.Contains(m.topic, "unifi_00005e005303") {
-			if m.payload != "" {
-				t.Errorf("%s was republished with a payload instead of cleared", m.topic)
-			}
-			if !m.retain {
-				t.Errorf("%s was cleared without the retain flag, so the retained config survives", m.topic)
-			}
-			cleared++
+		if err := h.c.refreshDevices(t.Context()); err != nil {
+			t.Fatalf("refreshDevices: %v", err)
 		}
-	}
-	h.broker.mu.Unlock()
 
-	if cleared != len(apConfigs) {
-		t.Errorf("cleared %d of the AP's %d entities", cleared, len(apConfigs))
-	}
+		// Across every platform, not just sensor: the AP also has
+		// binary_sensor entities and all of them must be cleared.
+		apConfigs := map[string]bool{}
+		for topic := range h.broker.topicsWithPrefix("homeassistant/") {
+			if strings.Contains(topic, "unifi_00005e005303") {
+				apConfigs[topic] = true
+			}
+		}
+		if len(apConfigs) == 0 {
+			t.Fatal("the AP announced no entities to begin with")
+		}
+
+		// The AP is removed from the site.
+		h.src.mu.Lock()
+		h.src.devices = h.src.devices[:2]
+		h.src.mu.Unlock()
+
+		h.broker.reset()
+		h.pollDevicesUntilGone(t)
+
+		// An empty retained payload is how MQTT deletes a message and how
+		// Home Assistant is told the entity is gone.
+		var cleared int
+		h.broker.mu.Lock()
+		for _, m := range h.broker.msgs {
+			if strings.HasPrefix(m.topic, "homeassistant/") && strings.Contains(m.topic, "unifi_00005e005303") {
+				if m.payload != "" {
+					t.Errorf("%s was republished with a payload instead of cleared", m.topic)
+				}
+				if !m.retain {
+					t.Errorf("%s was cleared without the retain flag, so the retained config survives", m.topic)
+				}
+				cleared++
+			}
+		}
+		h.broker.mu.Unlock()
+
+		if cleared != len(apConfigs) {
+			t.Errorf("cleared %d of the AP's %d entities", cleared, len(apConfigs))
+		}
+	})
 }
 
 // A port that disappears — a stacked switch losing a member, say —

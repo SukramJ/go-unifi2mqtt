@@ -6,6 +6,7 @@ package coordinator
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
@@ -39,6 +40,16 @@ type clientState struct {
 	// client is the last full record, kept so an absent client's
 	// attributes stay published rather than vanishing.
 	client model.Client
+	// blocked is set while the client is blocked by a command of this
+	// run. The lists read are those of connected clients: a blocked one
+	// may drop out of them, and its last record then still says unblocked
+	// (not verified against a console). It keeps the client known, which
+	// unblocking it needs.
+	blocked bool
+	// retiring is set while the removal of the client is not through: the
+	// broker did not take all of it. Every poll tries again until the
+	// client is gone or listed again.
+	retiring bool
 }
 
 // refreshClients polls the client list, applies the filters and
@@ -56,6 +67,10 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 	c.mu.RLock()
 	networks := c.networks
 	byID := c.deviceIDToMAC
+	known := make(map[string]bool, len(c.clients))
+	for key := range c.clients {
+		known[key] = true
+	}
 	c.mu.RUnlock()
 
 	// Resolve each client's uplink device the same way devices resolve
@@ -67,7 +82,7 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 	}
 
 	filter := newClientFilter(&c.cfg.Clients, networks, c.log)
-	kept := filter.Apply(clients)
+	kept := c.makeRoom(ctx, filter, filter.Apply(clients, known))
 	c.noteClients(clients, len(kept))
 
 	now := time.Now()
@@ -93,6 +108,137 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 	return nil
 }
 
+// makeRoom holds the number of known clients at
+// [config.ClientsConfig.KnownLimit]. Clients are kept when they leave, and
+// one that changes its address would otherwise leave topics and entities
+// behind with every change. For a new client beyond the limit the one that
+// is away the longest goes; without one the new client is left out.
+//
+// Clients named in INCLUDE_MACS are exempt on both sides: their number is
+// the operator's choice.
+func (c *Coordinator) makeRoom(ctx context.Context, filter *clientFilter, kept []model.Client) []model.Client {
+	c.finishRetiring(ctx, kept)
+
+	limit := c.cfg.Clients.KnownLimit()
+	c.mu.RLock()
+	total := len(c.clients)
+	isNew := make(map[string]bool)
+	for i := range kept {
+		if _, known := c.clients[kept[i].Key()]; !known {
+			isNew[kept[i].Key()] = true
+		}
+	}
+	c.mu.RUnlock()
+
+	leftOut := 0
+	kept = slices.DeleteFunc(kept, func(cl model.Client) bool {
+		if !isNew[cl.Key()] {
+			return false
+		}
+		if total >= limit && !filter.configured(&cl) {
+			if !c.retireOldest(ctx, filter) {
+				leftOut++
+				return true
+			}
+			total--
+		}
+		total++
+		return false
+	})
+	if leftOut > 0 {
+		c.log.Warn("coordinator.clients_full",
+			slog.Int("known", total),
+			slog.Int("left_out", leftOut),
+			slog.String("note", "raise CLIENTS.MAX, narrow the filters or name the clients in CLIENTS.INCLUDE_MACS"))
+	}
+	return kept
+}
+
+// finishRetiring completes the removals the broker did not take before. A
+// client that is listed again is not removed, [Coordinator.trackPresent]
+// announces it anew.
+func (c *Coordinator) finishRetiring(ctx context.Context, listed []model.Client) {
+	c.mu.RLock()
+	var open []string
+	for key := range c.clients {
+		if st := c.clients[key]; st.retiring && !st.blocked {
+			open = append(open, key)
+		}
+	}
+	c.mu.RUnlock()
+	slices.Sort(open)
+	for _, key := range open {
+		if slices.ContainsFunc(listed, func(cl model.Client) bool { return cl.Key() == key }) {
+			continue
+		}
+		if !c.retire(ctx, key) {
+			return
+		}
+	}
+}
+
+// retireOldest removes the client that is away the longest and reports
+// whether it did. A client that is blocked stays, or nothing could unblock
+// it.
+func (c *Coordinator) retireOldest(ctx context.Context, filter *clientFilter) bool {
+	oldest := ""
+	c.mu.RLock()
+	for key := range c.clients {
+		st := c.clients[key]
+		if st.home || st.blocked || st.client.Blocked || filter.configured(&st.client) {
+			continue
+		}
+		if oldest == "" || st.lastSeen.Before(c.clients[oldest].lastSeen) ||
+			st.lastSeen.Equal(c.clients[oldest].lastSeen) && key < oldest {
+			oldest = key
+		}
+	}
+	c.mu.RUnlock()
+	return oldest != "" && c.retire(ctx, oldest)
+}
+
+// retire removes a known client with its entities and topics, and reports
+// whether the broker took all of it. If not, the client stays known and
+// marked as retiring.
+func (c *Coordinator) retire(ctx context.Context, key string) bool {
+	c.mu.Lock()
+	st := c.clients[key]
+	st.retiring = true
+	c.clients[key] = st
+	delete(c.clientsDiscovered, key)
+	configs := c.announcedClients[key]
+	c.mu.Unlock()
+
+	// The entities first: their state must not disappear under them.
+	err := c.pub.retractConfigs(ctx, configs)
+	if err == nil {
+		err = c.pub.retract(ctx, c.topics.clientPrefix(key))
+	}
+	if err != nil {
+		c.log.Warn("coordinator.client_retire_failed",
+			slog.String("client", key), slog.String("err", err.Error()))
+		return false
+	}
+	c.mu.Lock()
+	delete(c.clients, key)
+	delete(c.announcedClients, key)
+	c.mu.Unlock()
+	c.log.Info("coordinator.client_retired",
+		slog.String("client", key),
+		slog.String("reason", "away the longest of too many known clients"))
+	return true
+}
+
+// noteBlocked records what a block command of this run did.
+func (c *Coordinator) noteBlocked(key string, blocked bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if st, ok := c.clients[key]; ok {
+		st.blocked = blocked
+		c.clients[key] = st
+	}
+}
+
 // trackPresent records a client as seen and publishes it.
 func (c *Coordinator) trackPresent(ctx context.Context, cl *model.Client, now time.Time) error {
 	key := cl.Key()
@@ -101,6 +247,7 @@ func (c *Coordinator) trackPresent(ctx context.Context, cl *model.Client, now ti
 	st := c.clients[key]
 	st.lastSeen = now
 	st.home = true
+	st.retiring = false
 	st.client = *cl
 	c.clients[key] = st
 	// Keyed on its own latch rather than on "have we seen this client

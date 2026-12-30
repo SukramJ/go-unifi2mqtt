@@ -392,8 +392,9 @@ doubling.
   values and table cells as text nodes only.
 - **Ownership of a retained config is recorded, not inferred.** The
   startup reconcile may retract a discovery config only if **this
-  process published that exact topic since it started** — a grow-only
-  claim list (`hass.Claims`), which a retraction does not undo. The
+  process published that exact topic since it started** — a claim list
+  (`hass.Claims`) which a retraction does not undo; only a client removed for
+  good (`publisher.retractConfigs`) gives its claims up. The
   payload check (`unique_id` prefix **and** the bridge availability
   topic) is only the *shape* half and never sufficient on its own: two UniFi consoles bridged to one broker emit
   byte-identical config topics, `unique_id`s, availability topics **and**
@@ -426,7 +427,9 @@ doubling.
   `internal/coordinator/reconcile.go` gates per class and treats a
   device poll returning zero devices as *not* ready — an empty list is
   usually a permission problem, and reading it as truth deletes every
-  device entity with its history.
+  device entity with its history. For the same reason `sweepDevices`
+  ignores an empty list and removes a device only after three polls in a
+  row without it.
 - **Never rebuild a topic in a second place.** `internal/hass` receives
   the topic layout through the `Topics` interface rather than
   reconstructing it from config. Two copies drifting apart produce
@@ -444,7 +447,8 @@ doubling.
   update. Every feature it powers must degrade gracefully: if the
   classic client is disabled or failing, the daemon keeps running on the
   official surface with those entities absent, never crashing.
-- **Rate limits are real.** Honour `429` + `Retry-After`; do not fan out
+- **Rate limits are real.** Honour `429` + `Retry-After`, up to its cap (15
+  minutes per wait, 6 hours for a refused classic login); do not fan out
   a per-device statistics call for every device on every tick without a
   bounded worker pool.
 - **`_id` vs MAC.** The Integration API keys objects by UUID, the

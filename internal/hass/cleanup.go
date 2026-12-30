@@ -157,9 +157,11 @@ func (d *Discovery) IsOwnConfig(payload []byte) bool {
 type Claims struct {
 	// Published is every config topic this process has *successfully*
 	// published since it started — what the broker accepted, never what
-	// was merely attempted. It only ever grows: a topic this process
-	// announced and later retracted stays claimed, which is precisely
-	// what lets a retraction that did not stick be retried.
+	// was merely attempted. A topic this process announced and later
+	// retracted stays claimed, which is precisely what lets a retraction
+	// that did not stick be retried. The one exception is a client removed
+	// for good: once the broker took the retractions, its claims are given
+	// up.
 	Published map[string]bool
 	// Announced is the subset still claimed as a live entity. A topic in
 	// Published but not in Announced is one this process published and

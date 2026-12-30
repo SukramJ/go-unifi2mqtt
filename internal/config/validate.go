@@ -261,7 +261,7 @@ func validateMACLists(c *Config) []string {
 func (c *Config) Warnings() []string {
 	var w []string
 
-	if !c.VerifyTLS {
+	if !c.VerifyTLS && c.CAFile == "" {
 		w = append(w, "VERIFY_TLS is off — the console's certificate is not verified. "+
 			"Set CA_FILE to the console's certificate to get verification back.")
 	}
@@ -290,7 +290,7 @@ func (c *Config) Warnings() []string {
 			c.Clients.AwayTimeout, 2*c.RefreshClients,
 		))
 	}
-	if c.Clients.Enable && c.Clients.Max > 500 {
+	if c.Clients.Enable && c.Clients.Max > ManyClients {
 		w = append(w, fmt.Sprintf(
 			"CLIENTS.MAX is %d — that many client entities will make Home Assistant sluggish",
 			c.Clients.Max,

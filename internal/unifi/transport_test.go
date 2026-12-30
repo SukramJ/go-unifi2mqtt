@@ -5,9 +5,15 @@ package unifi_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -446,14 +452,70 @@ func TestCAFileErrors(t *testing.T) {
 		t.Error("NewTransport accepted a malformed CA file")
 	}
 
-	// With verification off the CA file is meaningless, so naming a
-	// missing one must not block startup.
+	// The file alone asks for verification, so it has to be usable then
+	// too.
 	if _, err := unifi.NewTransport(unifi.TransportConfig{
 		BaseURL: "https://example.invalid", VerifyTLS: false,
 		CAFile: filepath.Join(t.TempDir(), "missing.pem"),
-	}); err != nil {
-		t.Errorf("NewTransport failed with verification off: %v", err)
+	}); err == nil {
+		t.Error("NewTransport accepted a missing CA file without VerifyTLS")
 	}
+}
+
+// A CA file is there to verify the console against, whatever VerifyTLS
+// says: its default is off.
+func TestCAFileVerifiesTheConsole(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	for _, tt := range []struct {
+		name string
+		cert []byte
+		ok   bool
+	}{
+		{"the console's own certificate", srv.Certificate().Raw, true},
+		{"another certificate", otherCertificate(t), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ca := filepath.Join(t.TempDir(), "ca.pem")
+			if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tt.cert}), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			tr, err := unifi.NewTransport(unifi.TransportConfig{
+				BaseURL: srv.URL, Timeout: 5 * time.Second, CAFile: ca, Logger: quietLogger(),
+			})
+			if err != nil {
+				t.Fatalf("NewTransport: %v", err)
+			}
+			if err := tr.Do(t.Context(), unifi.Request{Method: http.MethodGet, Path: "/x"}); (err == nil) != tt.ok {
+				t.Errorf("Do: %v, want the connection accepted: %v", err, tt.ok)
+			}
+		})
+	}
+}
+
+// otherCertificate is a self-signed certificate of no server here.
+func otherCertificate(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return der
 }
 
 // UniFi consoles serve self-signed certificates on their LAN address,

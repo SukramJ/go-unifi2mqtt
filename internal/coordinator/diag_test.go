@@ -222,7 +222,7 @@ func TestCommandReport(t *testing.T) {
 	pollAll(t, h)
 	h.src.actuatorErr = &unifi.APIError{Status: 400, Method: "POST", Path: "/v1/x", Code: "api.err.NoPoe"}
 	runCommands(t, h.c)
-	deliver(h.c, "unifi/set/default/device/00005e005302/port/25/cmd/power_cycle", "PRESS", false)
+	deliver(h.c, "unifi/set/default/device/00005e005302/port/1/cmd/power_cycle", "PRESS", false)
 
 	r := waitReport(t, st, diagreport.KindCommand)
 	if r.Diagnosis.Code != diag.CodeCommandRefused || r.Model != "USW-Pro-24-PoE" {

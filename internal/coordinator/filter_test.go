@@ -58,7 +58,7 @@ func applyFilter(t *testing.T, cfg config.ClientsConfig) []model.Client {
 		cfg.Max = 100
 	}
 	f := newClientFilter(&cfg, filterNetworks(), slog.New(slog.DiscardHandler))
-	return f.Apply(sampleClients())
+	return f.Apply(sampleClients(), nil)
 }
 
 func names(clients []model.Client) []string {
@@ -204,11 +204,11 @@ func TestMaxCapIsStableAcrossReorderedInput(t *testing.T) {
 	cfg := config.ClientsConfig{Enable: true, Max: 3}
 	f := newClientFilter(&cfg, filterNetworks(), slog.New(slog.DiscardHandler))
 
-	forward := f.Apply(sampleClients())
+	forward := f.Apply(sampleClients(), nil)
 
 	reversed := sampleClients()
 	slicesReverse(reversed)
-	backward := f.Apply(reversed)
+	backward := f.Apply(reversed, nil)
 
 	if len(forward) != 3 || len(backward) != 3 {
 		t.Fatalf("cap not applied: %d / %d", len(forward), len(backward))
@@ -232,7 +232,7 @@ func TestDisabledPublishesNothing(t *testing.T) {
 
 	cfg := config.ClientsConfig{Enable: false, Max: 100}
 	f := newClientFilter(&cfg, filterNetworks(), slog.New(slog.DiscardHandler))
-	if got := f.Apply(sampleClients()); len(got) != 0 {
+	if got := f.Apply(sampleClients(), nil); len(got) != 0 {
 		t.Errorf("got %d clients with CLIENTS.ENABLE off, want 0", len(got))
 	}
 }
@@ -287,7 +287,7 @@ func TestCapWarnsRatherThanTruncatingSilently(t *testing.T) {
 	cfg := config.ClientsConfig{Enable: true, Max: 2}
 	f := newClientFilter(&cfg, filterNetworks(), slog.New(&buf))
 
-	if got := f.Apply(sampleClients()); len(got) != 2 {
+	if got := f.Apply(sampleClients(), nil); len(got) != 2 {
 		t.Fatalf("got %d clients, want the cap of 2", len(got))
 	}
 	if !buf.contains("clients_capped") {

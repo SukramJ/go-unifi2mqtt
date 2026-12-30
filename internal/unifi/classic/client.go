@@ -17,6 +17,7 @@
 package classic
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -430,13 +431,23 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 		header.Set("Cookie", cookies)
 	}
 
-	resp, err := c.tr.DoWithResponse(ctx, unifi.Request{
+	req := unifi.Request{
 		Method: method,
 		Path:   path,
 		Body:   body,
 		Header: header,
 		Out:    out,
-	})
+		// This API has no pages: a list comes whole.
+		MaxBytes: unifi.MaxListBytes,
+	}
+	// A command has no use for the data, but its answer says whether it
+	// was carried out.
+	var answer []byte
+	if out == nil {
+		req.Raw = &answer
+		req.MaxBytes = 0
+	}
+	resp, err := c.tr.DoWithResponse(ctx, req)
 	if err != nil {
 		return session, err
 	}
@@ -453,7 +464,28 @@ func (c *Client) request(ctx context.Context, method, path string, body, out any
 	if carrier, ok := out.(metaCarrier); ok {
 		return session, carrier.apiError()
 	}
+	if out == nil {
+		return session, commandError(method, path, answer)
+	}
 	return session, nil
+}
+
+// commandError reads the answer to a command: nil when the console
+// carried it out. It expects the envelope the API's lists come in, as the
+// tests serve one; whether a console answers every command with one is not
+// verified. An empty body has nothing to say against the status, anything
+// else is an error.
+func commandError(method, path string, answer []byte) error {
+	if len(bytes.TrimSpace(answer)) == 0 {
+		return nil
+	}
+	var e struct {
+		Meta meta `json:"meta"`
+	}
+	if err := json.Unmarshal(answer, &e); err != nil {
+		return fmt.Errorf("classic: %s %s: decode response: %w", method, path, &unifi.DecodeError{Err: err})
+	}
+	return envelope[json.RawMessage]{Meta: e.Meta}.apiError()
 }
 
 // cookieHeaderLocked renders the stored cookies. Must be called with
@@ -493,7 +525,7 @@ func (c *Client) sitePath(siteRef, path string) string {
 	c.mu.Lock()
 	prefix := c.layout.apiPrefix
 	c.mu.Unlock()
-	return prefix + "/api/s/" + siteRef + path
+	return prefix + "/api/s/" + url.PathEscape(siteRef) + path
 }
 
 // LoggedIn reports whether a session is currently established.

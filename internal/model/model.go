@@ -153,6 +153,11 @@ type Device struct {
 	// known when it is not.
 	Locating bool
 
+	// DetailsMissing reports that the detail response, which carries the
+	// ports, the radios and the uplink, could not be read: they are
+	// unknown rather than absent.
+	DetailsMissing bool
+
 	Ports  []Port
 	Radios []Radio
 }
