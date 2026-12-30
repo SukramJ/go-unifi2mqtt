@@ -748,8 +748,10 @@ therefore **mandatory machinery**, not a convenience.
 4. `TYPES`, `NETWORKS`, `VLANS`, `SSIDS`: every **non-empty** list must match
    (AND across dimensions, OR within one). An empty list means no restriction
    on that dimension.
-5. `MAX` — hard cap. Once reached, further clients are skipped with a
-   **single warning per poll cycle**, not silently dropped.
+5. `MAX` — cap for clients that are not published yet. Once reached, further
+   ones are skipped with a **single warning per poll cycle**, not silently
+   dropped. A published client the console lists keeps its place, also when
+   that makes more than `MAX`: leaving it out would show it as away.
 
 Example — "every wireless client on the IoT VLAN, but never the printer":
 
@@ -771,6 +773,17 @@ engine with expressions would be overkill for a configuration field.
 truncation. Without that, API ordering would decide which 50 of 80 clients
 get entities — and it changes on every poll, which HA answers with entities
 constantly appearing and disappearing.
+
+**Total:** a client that leaves keeps its topics and entities, and a phone may
+come with a new MAC address every time. So the number of known clients is
+bounded: 500 (from there on Home Assistant gets sluggish, §7.2) or
+2 × `MAX`, whichever is more. For a new client beyond it the one away the
+longest is removed with its configs and status items. Clients named in
+`INCLUDE_MACS` and blocked ones are never removed; while there is nobody to
+remove, the new client is left out with a warning (`coordinator.clients_full`).
+The bound holds for one run: configs of an earlier run are not this process's
+to clear (§6.5). A locally administered address alone does not leave a client
+out: nothing tells one that changes from one that stays.
 
 ### 6.4 Presence semantics
 

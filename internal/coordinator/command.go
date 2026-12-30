@@ -481,7 +481,11 @@ func (c *Coordinator) dispatch(ctx context.Context, cmd command) error {
 		if !c.publishesClient(cmd.mac.String()) {
 			return errUnknownClient
 		}
-		return c.src.SetClientBlocked(ctx, c.site.ID, cmd.mac, cmd.on)
+		if err := c.src.SetClientBlocked(ctx, c.site.ID, cmd.mac, cmd.on); err != nil {
+			return err
+		}
+		c.noteBlocked(cmd.mac.String(), cmd.on)
+		return nil
 
 	case cmdKindAuthorize:
 		id, ok := c.clientIDFor(cmd)

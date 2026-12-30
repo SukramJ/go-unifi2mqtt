@@ -178,8 +178,11 @@ CLIENTS:
   # Skip clients on guest networks regardless of the filters above.
   EXCLUDE_GUESTS: true
 
-  # Hard cap. Once this many clients are published, the rest are skipped with
-  # a warning instead of silently flooding the broker.
+  # Cap for new clients. Once this many clients are there, further ones are
+  # skipped with a warning; a client already published keeps its place. Clients
+  # that left stay as not_home, up to 500 clients in all (2x MAX if that is
+  # more); beyond that the one away the longest is removed. Clients in
+  # INCLUDE_MACS are never removed.
   MAX: 100
 
   # Seconds a client may stay absent from the poll before its presence flips

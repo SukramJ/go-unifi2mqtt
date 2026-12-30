@@ -154,7 +154,7 @@ Empty lists mean "no restriction on this dimension".
 | `clients_include_macs` | `[]` | When set, **only** these MACs. This is an either/or: it bypasses every other filter, it does not add to them. |
 | `clients_exclude_macs` | `[]` | Never published. Beats everything, including the allowlist. |
 | `clients_exclude_guests` | `true` | Skip guest-network clients. |
-| `clients_max` | `100` | Hard cap. Reaching it logs a warning naming how many matched. |
+| `clients_max` | `100` | Cap for new clients; reaching it logs a warning naming how many matched. A client already published keeps its place. Clients that left stay as `not_home`, up to 500 clients in all (twice `clients_max` if that is more); beyond that the one away the longest is removed, except those in `clients_include_macs`. |
 | `clients_away_timeout` | `300` | Seconds a client may be absent before presence flips to `not_home`. Below `2 × refresh_clients` this flaps: wireless clients drop out for a cycle while roaming between access points. |
 | `clients_signal_sensor` | `false` | Signal-strength sensor per wireless client. Needs `classic_enable`. |
 

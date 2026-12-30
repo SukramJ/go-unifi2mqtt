@@ -27,7 +27,8 @@ import (
 //  3. EXCLUDE_GUESTS    guests are transient by nature
 //  4. TYPES/NETWORKS/   AND across dimensions, OR within one;
 //     VLANS/SSIDS       an empty list means "no restriction here"
-//  5. MAX               hard cap, applied after sorting by key
+//  5. MAX               cap for clients not published yet, applied after
+//     sorting by key; a published one keeps its place
 
 // clientFilter decides which clients are published.
 type clientFilter struct {
@@ -93,7 +94,12 @@ func lowerSet(list []string) map[string]bool {
 // Resolution happens here rather than in the client package because it
 // needs the network catalogue, and because a filter on VLAN has to see
 // the same value the published attributes will show.
-func (f *clientFilter) Apply(clients []model.Client) []model.Client {
+//
+// known names the clients that are published already. They come before
+// new ones and are never cut: the console lists them, so leaving them out
+// would show them as away. More than MAX therefore come back when clients
+// return whose place was taken meanwhile.
+func (f *clientFilter) Apply(clients []model.Client, known map[string]bool) []model.Client {
 	if !f.cfg.Enable {
 		return nil
 	}
@@ -129,14 +135,33 @@ func (f *clientFilter) Apply(clients []model.Client) []model.Client {
 			slog.String("note", "no IP or no matching network; dropped because a network filter is set"))
 	}
 
-	if len(kept) > f.cfg.Max {
-		f.log.Warn("coordinator.clients_capped",
-			slog.Int("matched", len(kept)),
-			slog.Int("published", f.cfg.Max),
-			slog.String("note", "raise CLIENTS.MAX or narrow the filters"))
-		kept = kept[:f.cfg.Max]
+	if matched := len(kept); matched > f.cfg.Max {
+		room := f.cfg.Max
+		for i := range kept {
+			if known[kept[i].Key()] {
+				room--
+			}
+		}
+		kept = slices.DeleteFunc(kept, func(c model.Client) bool {
+			if known[c.Key()] {
+				return false
+			}
+			room--
+			return room < 0
+		})
+		if len(kept) < matched {
+			f.log.Warn("coordinator.clients_capped",
+				slog.Int("matched", matched),
+				slog.Int("published", len(kept)),
+				slog.String("note", "raise CLIENTS.MAX or narrow the filters"))
+		}
 	}
 	return kept
+}
+
+// configured reports whether the operator named this client.
+func (f *clientFilter) configured(c *model.Client) bool {
+	return !c.MAC.IsZero() && f.include[c.MAC]
 }
 
 // resolveNetwork fills in Network and VLAN from the catalogue. This is

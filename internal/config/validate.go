@@ -290,7 +290,7 @@ func (c *Config) Warnings() []string {
 			c.Clients.AwayTimeout, 2*c.RefreshClients,
 		))
 	}
-	if c.Clients.Enable && c.Clients.Max > 500 {
+	if c.Clients.Enable && c.Clients.Max > ManyClients {
 		w = append(w, fmt.Sprintf(
 			"CLIENTS.MAX is %d — that many client entities will make Home Assistant sluggish",
 			c.Clients.Max,

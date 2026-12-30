@@ -392,8 +392,9 @@ doubling.
   values and table cells as text nodes only.
 - **Ownership of a retained config is recorded, not inferred.** The
   startup reconcile may retract a discovery config only if **this
-  process published that exact topic since it started** — a grow-only
-  claim list (`hass.Claims`), which a retraction does not undo. The
+  process published that exact topic since it started** — a claim list
+  (`hass.Claims`) which a retraction does not undo; only a client removed for
+  good (`publisher.retractConfigs`) gives its claims up. The
   payload check (`unique_id` prefix **and** the bridge availability
   topic) is only the *shape* half and never sufficient on its own: two UniFi consoles bridged to one broker emit
   byte-identical config topics, `unique_id`s, availability topics **and**

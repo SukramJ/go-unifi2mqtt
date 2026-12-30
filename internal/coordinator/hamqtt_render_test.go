@@ -174,7 +174,7 @@ func buildHamqttInputs(t *testing.T, sc surfaceScenario) hass.HamqttFleet {
 				all[i].UplinkMAC = byID[id]
 			}
 		}
-		clients = newClientFilter(&cfg.Clients, networks, slog.New(slog.DiscardHandler)).Apply(all)
+		clients = newClientFilter(&cfg.Clients, networks, slog.New(slog.DiscardHandler)).Apply(all, nil)
 	}
 
 	return hass.HamqttFleet{

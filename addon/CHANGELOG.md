@@ -27,6 +27,11 @@
   without any device removes nothing; the log says
   `coordinator.device_list_empty`. A device that is new or back gets its
   entities at once instead of within the hour.
+- **The number of clients that keep topics and entities is bounded**: 500, or
+  twice `CLIENTS.MAX` if that is more, those away included. For a new client
+  beyond it the one away the longest is removed. Clients in `INCLUDE_MACS` and
+  clients blocked by a command are never removed. **What to do** if more than
+  that should stay: raise `CLIENTS.MAX`, or name them in `INCLUDE_MACS`.
 
 ## Fixed
 
@@ -38,6 +43,9 @@
   or a dot segment is not sent.
 - A device whose detail request failed keeps the entities of its ports and
   radios.
+- **A published client stays `home` while the console lists it**, also when
+  more clients join than `CLIENTS.MAX` allows. `MAX` now limits the new ones
+  only.
 
 # Version 3.6.0 (2026-12-30)
 

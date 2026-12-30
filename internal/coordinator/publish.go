@@ -89,9 +89,9 @@ type publisher struct {
 	// reconnect would make every entity look orphaned.
 	configs map[string]bool
 	// published is every discovery config topic this process has
-	// successfully published since it started. Unlike configs it never
-	// shrinks: a retracted topic stays in it, which is what lets a
-	// retraction that did not stick be retried.
+	// successfully published since it started. Unlike configs it keeps a
+	// retracted topic, which is what lets a retraction that did not stick
+	// be retried; only [publisher.retractConfigs] gives a claim up.
 	//
 	// A publish the broker refused is not in it. The set is the sweep's
 	// licence to delete a retained config, so it records what the broker
@@ -259,7 +259,7 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 
 	p.mu.Lock()
 	p.lastConfig[topic] = entry{payload: payload}
-	// Recorded only now, and never removed: what the broker accepted,
+	// Recorded only now, and kept: what the broker accepted,
 	// never what was merely attempted. configs answers "is this a live
 	// entity of ours" and is recorded before the send, because change
 	// detection suppresses the send while the entity stays claimed;
@@ -372,6 +372,52 @@ func (p *publisher) forget(prefix string) []string {
 
 	slices.Sort(dropped)
 	return slices.Compact(dropped)
+}
+
+// retract clears every retained status item under prefix and everything
+// remembered about them, for an object that will not come back under this
+// name.
+func (p *publisher) retract(ctx context.Context, prefix string) error {
+	if p.state == nil {
+		return ErrNoPublisher
+	}
+	var topics []string
+	for _, topic := range p.state.Published() {
+		if strings.HasPrefix(topic, prefix) {
+			topics = append(topics, topic)
+		}
+	}
+	if err := p.state.Evict(ctx, topics...); err != nil {
+		return err
+	}
+	// The emptied items are off the broker, but not out of memory.
+	p.mu.Lock()
+	for topic := range p.emptied {
+		if strings.HasPrefix(topic, prefix) {
+			topics = append(topics, topic)
+			delete(p.emptied, topic)
+		}
+	}
+	p.mu.Unlock()
+	p.state.Forget(topics...)
+	return nil
+}
+
+// retractConfigs removes entities for good and gives up the claim to
+// their topics. The claim is there for the sweep to repeat a retraction;
+// the broker has acknowledged these, and the claims of clients that change
+// their address would add up.
+func (p *publisher) retractConfigs(ctx context.Context, topics []string) error {
+	for _, topic := range topics {
+		if err := p.publishConfig(ctx, topic, nil); err != nil {
+			return err
+		}
+		p.mu.Lock()
+		delete(p.lastConfig, topic)
+		delete(p.published, topic)
+		p.mu.Unlock()
+	}
+	return nil
 }
 
 // clear drops the remembered discovery payloads, so the next announce
