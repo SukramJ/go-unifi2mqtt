@@ -22,8 +22,11 @@
   client is published, so a block command sent over MQTT, which worked there
   until now, is refused; there was no switch for it in Home Assistant. The
   bridge reads the list of connected clients, and a blocked client may be
-  missing from it (not verified against a console): one that is blocked while
-  the bridge restarts may afterwards have to be unblocked on the console.
+  missing from it (not verified against a console). So a client named in
+  `CLIENTS.INCLUDE_MACS`, and not in `EXCLUDE_MACS`, can be unblocked without
+  having been published since the start; its switch changes once the console
+  lists it again. Any other client that is blocked while the bridge restarts
+  may afterwards have to be unblocked on the console.
 - **A device keeps its entities through a list that lacks it once**: they are
   removed when three device polls in a row did not list the device and two
   `REFRESH_DEVICES` have passed since the first of them. With the defaults that

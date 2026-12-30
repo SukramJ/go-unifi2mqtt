@@ -743,7 +743,11 @@ therefore **mandatory machinery**, not a convenience.
 
 1. `EXCLUDE_MACS` — matches → never publish. Highest priority.
 2. `INCLUDE_MACS` non-empty → **only** these MACs, all other filters are
-   skipped. The explicit allowlist case.
+   skipped. The explicit allowlist case. A client named here (and not in
+   `EXCLUDE_MACS`) can also be unblocked when this run has not published it:
+   one that was blocked before the start may be missing from the console's
+   list (not verified against a console). Blocking and authorizing it need a
+   published client, as for every other one.
 3. `EXCLUDE_GUESTS` and the client is a guest → drop.
 4. `TYPES`, `NETWORKS`, `VLANS`, `SSIDS`: every **non-empty** list must match
    (AND across dimensions, OR within one). An empty list means no restriction
@@ -967,7 +971,7 @@ production:
 | `CLIENTS.SSIDS` non-empty ⇒ `CLASSIC_ENABLE`                             | error     |
 | `CLIENTS.VLANS`/`NETWORKS` non-empty                                     | fine — works officially via IP-subnet mapping (§2.2) |
 | `CONTROLS.CLIENT_BLOCK`/`WLAN_ENABLE`/`DEVICE_LOCATE` ⇒ `CLASSIC_ENABLE` | error     |
-| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so it has no entity and its commands are refused |
+| `CONTROLS.CLIENT_BLOCK`/`GUEST_AUTHORIZE` without `CLIENTS.ENABLE`       | not checked — no effect: no client is published, so it has no entity and its commands are refused, also for a client in `INCLUDE_MACS` |
 | `MQTT_TLS_INSECURE` or `MQTT_TLS_CA` without `MQTT_TLS`                  | warning   |
 | `MQTT_TLS` with `MQTT_PORT` 1883 written out (left out, it is 8883)      | warning   |
 | `MQTT_TLS_CA` together with `MQTT_TLS_INSECURE`                          | error     |
