@@ -1,5 +1,10 @@
 # [Unreleased]
 
+## Changed
+
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3.
+
 ## Fixed
 
 - **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
