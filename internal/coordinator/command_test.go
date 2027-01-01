@@ -548,6 +548,7 @@ func TestHeldUpCommandEnds(t *testing.T) {
 
 		start := time.Now()
 		deliver(h.c, "unifi/set/default/device/00005e005302/cmd/restart", "PRESS", false)
+		time.Sleep(3 * time.Minute) // one that waits longer than two is dropped
 		deliver(h.c, "unifi/set/default/device/00005e005302/cmd/locate", "ON", false)
 		select {
 		case <-h.src.actuatorCh:

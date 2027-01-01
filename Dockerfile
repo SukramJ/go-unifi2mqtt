@@ -33,7 +33,8 @@ RUN go build -trimpath \
         -X github.com/SukramJ/go-unifi2mqtt/internal/version.Version=${VERSION} \
         -X github.com/SukramJ/go-unifi2mqtt/internal/version.Commit=${COMMIT} \
         -X github.com/SukramJ/go-unifi2mqtt/internal/version.BuildDate=${BUILD_DATE}" \
-      -o /out/unifi2mqtt ./cmd/unifi2mqtt
+      -o /out/unifi2mqtt ./cmd/unifi2mqtt && \
+    mkdir /out/data
 
 # ---------- Stage 2: runtime ----------
 # The distroless static image ships /etc/ssl/certs/ca-certificates.crt,
@@ -50,8 +51,13 @@ COPY --from=builder /src/config-template.yaml /src/LICENSE /src/THIRD-PARTY-NOTI
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount: with `docker run -v
 # ./my-config:/config:ro` it reads my-config/unifi2mqtt/config.yaml.
-VOLUME ["/config"]
-ENV XDG_CONFIG_HOME=/config
+# /data holds the diagnostic reports, the only thing the daemon writes. It
+# belongs to the user the daemon runs as, and a new named volume takes that
+# over.
+COPY --from=builder --chown=nonroot:nonroot /out/data /data
+VOLUME ["/config", "/data"]
+ENV XDG_CONFIG_HOME=/config \
+    UNIFI_DATA_DIR=/data
 
 # Optional web UI. Off by default; when enabled set WEB_BIND to
 # 0.0.0.0:8080 (the 127.0.0.1 default is unreachable from outside the

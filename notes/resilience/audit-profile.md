@@ -28,15 +28,15 @@ v3.8.0.
 | Configuration, API key, classic login | add-on: options of the Supervisor, passed as environment; else `config.yaml` (container: under `/config`) or environment | by the user, never by the bridge | by the user | none | `internal/config`, `script/run.sh` |
 | CA files | add-on: `/ssl` or `/share`, read only; else a path of the user | by the user | by the user | none | `CA_FILE`, `MQTT_TLS_CA` |
 | Diagnostic reports | `diagreports` under `UNIFI_DATA_DIR` (add-on: `/data`), else under the user's state directory, else memory | when a report is kept | no | `diagreport/v1` | `diag.Dir` |
-| Known clients, missing devices, wireless networks, pauses after a refusal | memory | while running | from the console; a client that is away is not in its list | none | `internal/coordinator` |
+| Known clients, missing devices, wireless networks, open configs and removals, pauses after a refusal | memory | while running | from the console; who was at home and which device was online is read back from the broker | none | `internal/coordinator` |
 | Session of the classic login | memory | at the login | by a new login | none | `internal/unifi/classic` |
 | One discovery config per entity, status items, `connected`, `info`, `maintenance/…` | broker, retained | on a change and after every connect | yes, for what the console lists | ids of the entities | `internal/coordinator`, `internal/hass` |
 
 ## Supported upgrades
 
 The bridge has no file of its own with a format, apart from the reports (since
-3.4.0). What an upgrade meets are options and retained topics. The oldest
-version an upgrade starts from is not stated.
+3.4.0). What an upgrade meets are options and retained topics. An update may start
+from any release (`README.md`).
 
 | From | To | Way back | Where it is promised |
 | --- | --- | --- | --- |
@@ -71,16 +71,17 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, readable CA file | the process ends with exit 1 | read at start only | `internal/config`, `unifi.NewTransport` |
-| Console | the request is tried again `HTTP_RETRIES` times (3) with a growing wait, then the start tries again, at most every minute; refused credentials and an unknown site end it | `connected` is 1 after a failed device poll; the loops go on at their interval | `connect` in `cmd/unifi2mqtt/main.go`, `internal/unifi/transport.go` |
+| Console | the page and the broker connection run meanwhile, `connected` is 1; the request is tried again `HTTP_RETRIES` times (3) with a growing wait, then the start tries again, at most every minute; refused credentials and an unknown site end it | `connected` is 1 after a failed device poll; the loops try again after 1 min, growing to their interval; presence does not run out meanwhile | `connectWaiting` in `cmd/unifi2mqtt/main.go`, `internal/unifi/transport.go` |
 | API key and role | 401 or 403 ends the process | the bridge goes on and asks less often, every 15 min at most | `internal/coordinator` |
 | Classic login | its functions are off until a retry succeeds; the official interface goes on | tried again after 1 min, growing to 30 min; a refused login after 15 min, growing to 6 h | `CONCEPT.md` §8.4 |
-| MQTT broker | tried again after 1 s, growing to 30 s, without end | go-mqtt reconnects; then `connected`, `info`, status items and configs go out again | `mqtt.ConnectWithRetry`, `OnConnect` |
+| MQTT broker | tried again after 1 s, growing to 30 s, without end | go-mqtt reconnects; then `connected`, `info`, status items, configs and open removals go out again; what is refused on a standing connection after 2 s, growing to 30 s | `connectBroker`, `internal/coordinator/outage.go` |
 | Home Assistant | nothing waits for it | after its birth message and `HASS_BIRTH_GRACETIME` (15 s) the configs go out again | `internal/coordinator` |
-| Free web port | the web server's error ends the process | does not apply | `internal/web` |
+| Free web port | the bridge runs without its page and tries the port again, every 30 s at most | does not apply | `internal/web` |
 | Supervisor or Docker | the add-on manifest names no watchdog; the image has no health check | the Supervisor's watchdog switch is off by default and starts a stopped add-on again when it is on | `addon/DOCS.md`, `Dockerfile` |
 
-On a stop the loops end first, then `connected` 0 and the broker connection
-(3 s together). The time the Supervisor allows is not stated.
+On a stop the loops and the commands end first, and open reports are finished (2 s).
+Then `connected` 0 goes out and the broker connection ends (3 s together). The web
+page ends beside that within 5 s. The time the Supervisor allows is not stated.
 
 The add-on runs without a `USER` line; `/ssl` and `/share` are read only. The
 container runs as `nonroot`.
@@ -93,10 +94,16 @@ container runs as `nonroot`.
 | Key refused | at start the bridge ends; while running it goes on | `CONCEPT.md` §8.4 |
 | Broker loses its store | everything is published again after the reconnect | `CONCEPT.md` §6.5, §8.3 |
 | Empty device list | removes nothing | `CONCEPT.md` §6.5 |
+| Client left while the bridge was stopped | `not_home` after `AWAY_TIMEOUT` | `CONCEPT.md` §6.4; `adoptClients` |
+| Device left while the bridge was stopped | `online` false, entities stay | `README.md`; `adoptDevices` |
+| Site health without an answer | cleared after 10 min | `CONCEPT.md` §9; `clearHealth` |
+| Command that waited | dropped after 2 min | `README.md`; `commandKeeps` |
 | Client away | the entity stays and says `not_home` after `AWAY_TIMEOUT` (300 s) | `CONCEPT.md` §6.4; `expireAbsent` |
 | Restart command | accepted only where something starts the bridge again; refused in the add-on | `README.md`, `addon/DOCS.md` |
 | `/api/health` | says that the process lives, not that the console answers | `internal/web` |
-| Backup and restore, full disk, months of running | not stated | |
+| Backup and way back | the configuration is all there is to keep | `README.md`, `addon/DOCS.md` |
+| Full disk | reports stay in memory; nothing else is written | go-bridgeui |
+| Months of running | not stated | |
 
 ## Growth
 
@@ -104,7 +111,7 @@ container runs as `nonroot`.
 | --- | --- | --- |
 | Known clients of one run | 500, or twice `CLIENTS.MAX` if that is more; the oldest goes | `KnownLimit`, `makeRoom` |
 | Devices that are gone | removed after three polls without them that cover two intervals | `internal/coordinator/device.go` |
-| Wireless networks of one run | not stated | `wlanByID` |
+| Wireless networks of one run | removed after three static polls without them that cover two intervals; their ids stay in memory for the 1.x sweep | `goneWLANsLocked` |
 | One answer of the console | 8 MiB, lists 64 MiB | `internal/unifi` |
 | Retained configs of earlier runs | not stated; the log names them | `internal/coordinator` |
 | Reports | 20 per kind | go-bridgeui |
@@ -123,6 +130,9 @@ console is used (`CONCEPT.md` §11.3).
 | `test` job: `TestReconnectRepublishesEverything` | status items after a broker lost its store | changes during the outage |
 | `test` job: `TestRefusalWhileRunningDoesNotEndTheDaemon` | three hours of 401 or 403 in simulated time | a console that is missing at start: `TestStartWaitsForTheConsole` |
 | `test` job: `TestKnownClientsAreBounded` | 750 clients with changing addresses in one run | what earlier runs left |
+| `test` job: `internal/coordinator/outage_test.go` | outages of broker, console and classic layer in simulated time: presence, removals, configs, subscriptions, health, commands | a real broker and console |
+| `test` job: `TestThePageRunsWithoutBrokerAndConsole`, `TestTheConsoleIsReadWithoutTheBroker`, `TestATakenWebPortDoesNotEndTheBridge`, `TestHandover` | the start with one side missing, a stop within 9 s | a broker that stalls during the stop |
+| `test` job: `TestNoExportHidesAnError` | the add-on script stops at a failed read of an option | the Supervisor itself |
 | `lint`, `build` jobs, weekly `macos` | static checks, the build, the tests on macOS | behaviour in an outage |
 
 ## Accepted by decision
@@ -132,6 +142,8 @@ console is used (`CONCEPT.md` §11.3).
 | One discovery config per entity, no document per device | `CONCEPT.md` §6.6 |
 | Only configs this run published are cleared | `CONCEPT.md` §6.5 |
 | A missing device keeps its last values until it is removed, without limit while the list is empty | `CONCEPT.md` §6.5 |
+| Entities of switched-off options and of `HASS_ENABLE` off stay, as do topics under a former `MQTT_TOPIC`; documented only | `README.md` |
+| Entities of a device that went while the bridge was stopped stay | `CONCEPT.md` §6.5 |
 | The limit of known clients holds for one run | `CONCEPT.md` §6.3 |
 | One site per process | `CONCEPT.md` §13 |
 | No test against a live console | `CONCEPT.md` §11.3 |

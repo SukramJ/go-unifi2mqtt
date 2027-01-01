@@ -40,6 +40,7 @@
   "health.gateways": "Gateways",
   "health.wanIP": "WAN-IP",
   "health.latency": "Latenz",
+  "loop.console": "Konsole",
   "loop.devices": "Abfrage Geräte",
   "loop.device_stats": "Abfrage Statistik",
   "loop.clients": "Abfrage Clients",
@@ -94,6 +95,7 @@
   "diag.code.command-target-unknown": "Befehlsziel unbekannt",
   "diag.code.command-refused": "Konsole lehnt den Befehl ab",
   "diag.code.command-queue-full": "Zu viele Befehle",
+  "diag.code.command-expired": "Befehl hat zu lange gewartet",
   "diag.step.check-console": "Prüfe HOST und PORT, ob die Konsole Strom hat und von der Bridge aus erreichbar ist, und das DNS der Bridge.",
   "diag.step.check-console-tls": "Das Zertifikat der Konsole wurde abgelehnt: setze CA_FILE auf das Zertifikat, das es signiert hat, oder, für eine Verbindung ohne Prüfung, VERIFY_TLS auf false und kein CA_FILE. HOST muss ein Name oder eine Adresse sein, die im Zertifikat steht.",
   "diag.step.new-api-key": "Erstelle einen neuen API-Schlüssel unter UniFi Network → Einstellungen → Control Plane → Integrationen und setze ihn als API_KEY.",
@@ -108,5 +110,6 @@
   "diag.step.enable-classic": "Diese Steuerung braucht die Classic-Schicht: setze CLASSIC_ENABLE und das Konto; ist sie an, zeigen die Berichte der Classic-Schicht, warum sie ausgefallen ist.",
   "diag.step.wait-next-poll": "Warte nach dem Adoptieren oder Verbinden des Ziels auf den nächsten Abruf und sende den Befehl dann erneut.",
   "diag.step.check-command-target": "Prüfe, ob die Konsole diese Aktion für das Ziel erlaubt (ein Port ohne PoE kann nicht stromlos geschaltet, ein Client ohne Gaststatus nicht autorisiert werden).",
-  "diag.step.slow-automation": "Prüfe Automationen, die viele Befehle auf einmal senden; die Bridge führt sie nacheinander aus."
+  "diag.step.slow-automation": "Prüfe Automationen, die viele Befehle auf einmal senden; die Bridge führt sie nacheinander aus.",
+  "diag.step.send-command-again": "Sende den Befehl noch einmal, sobald die Konsole antwortet; die Berichte vor diesem sagen, warum sie es nicht tat."
 }

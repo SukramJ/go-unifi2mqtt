@@ -5,16 +5,15 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	hatopic "sukramj.dev/go-hamqtt/topic"
-	mqtt "sukramj.dev/go-mqtt"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/hass"
 )
@@ -205,7 +204,8 @@ func (c *Coordinator) ownedIdentifiers() ownedIDs {
 // then sweeps the 1.x status items. A class that has not reported by the
 // first round — the classic layer still failing, say — is settled in a
 // later round, as soon as it does: its 1.x configs are the ones Home
-// Assistant shows as unavailable until then.
+// Assistant shows as unavailable until then. A round the broker cut short
+// is made again after a growing pause, and with the next connection.
 //
 // Like the reconcile it returns nil for anything but cancellation: a
 // bridge that publishes correctly but cannot tidy up the old layout is
@@ -218,7 +218,7 @@ func (c *Coordinator) migrateOldLayout(ctx context.Context) error {
 		return ctx.Err()
 	}
 
-	done := map[hass.Class]bool{}
+	done, settled := map[hass.Class]bool{}, newOwnedIDs()
 	tick := time.NewTicker(reconcileReadyPoll)
 	defer tick.Stop()
 	for first := true; ; first = false {
@@ -231,7 +231,7 @@ func (c *Coordinator) migrateOldLayout(ctx context.Context) error {
 			}
 		}
 		if first || len(todo) > 0 {
-			if err := c.migrationRound(ctx, todo); err != nil {
+			if err := c.until(ctx, tidyMax, func() bool { return c.migrationRound(ctx, todo, settled) }); err != nil {
 				return err
 			}
 			maps.Copy(done, todo)
@@ -247,11 +247,20 @@ func (c *Coordinator) migrateOldLayout(ctx context.Context) error {
 	}
 }
 
+func newOwnedIDs() ownedIDs {
+	return ownedIDs{devices: map[string]bool{}, clients: map[string]bool{}, wlans: map[string]bool{}}
+}
+
 // migrationRound reads the 1.x status items and, for classes, the
 // retained discovery configs in one window each, settles the configs,
-// and evicts the 1.x status items this instance owns. Only cancellation
-// is returned.
-func (c *Coordinator) migrationRound(ctx context.Context, classes map[hass.Class]bool) error {
+// and evicts the 1.x status items this instance owns. It reports whether
+// all of that got through. settled collects the objects that only the 1.x
+// configs knew, over every round: their configs are gone after the first
+// that settled them.
+//
+// Nothing is evicted before every config is settled: a 1.x config reads
+// the 1.x items.
+func (c *Coordinator) migrationRound(ctx context.Context, classes map[hass.Class]bool, settled ownedIDs) bool {
 	var (
 		configs map[string][]byte
 		cfgErr  error
@@ -262,42 +271,39 @@ func (c *Coordinator) migrationRound(ctx context.Context, classes map[hass.Class
 	}
 	old, oldErr := c.collectOldLayout(ctx)
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
+	if ctx.Err() != nil {
 		// Shutting down inside the window; the next start migrates again.
-		return err
+		return false
+	}
+	if err := errors.Join(cfgErr, oldErr); err != nil {
+		c.log.Log(ctx, c.publishLevel(), "coordinator.migration_sweep_failed",
+			slog.String("err", err.Error()), slog.String("note", "tried again"))
+		return false
+	}
+	if len(classes) > 0 && !c.repointLegacyConfigs(ctx, configs, old, classes, settled).complete {
+		return false
 	}
 
-	extra := ownedIDs{}
-	switch {
-	case len(classes) == 0:
-	case cfgErr != nil:
-		c.log.Warn("coordinator.migration_repoint_failed", slog.String("err", cfgErr.Error()))
-	default:
-		extra = c.repointLegacyConfigs(ctx, configs, old, classes).ids
-	}
-
-	if oldErr != nil {
-		c.log.Warn("coordinator.migration_sweep_failed", slog.String("err", oldErr.Error()))
-		return nil
-	}
 	ids := c.ownedIdentifiers()
 	for _, pair := range []struct{ dst, src map[string]bool }{
-		{ids.devices, extra.devices}, {ids.clients, extra.clients}, {ids.wlans, extra.wlans},
+		{ids.devices, settled.devices}, {ids.clients, settled.clients}, {ids.wlans, settled.wlans},
 	} {
 		maps.Copy(pair.dst, pair.src)
 	}
 	cleared, err := c.evictOldLayout(ctx, ids, old)
-	switch {
-	case ctx.Err() != nil:
-		return ctx.Err()
-	case err != nil:
-		c.log.Warn("coordinator.migration_sweep_failed", slog.String("err", err.Error()))
-	case cleared > 0:
+	if err != nil {
+		if ctx.Err() == nil {
+			c.log.Log(ctx, c.publishLevel(), "coordinator.migration_sweep_failed",
+				slog.String("err", err.Error()), slog.String("note", "tried again"))
+		}
+		return false
+	}
+	if cleared > 0 {
 		c.log.Info("coordinator.migration_sweep",
 			slog.Int("cleared", cleared),
 			slog.String("note", "retained topics of the 1.x layout removed"))
 	}
-	return nil
+	return true
 }
 
 // sweepOldLayout is one collect-and-evict pass over the 1.x status items
@@ -318,66 +324,7 @@ func (c *Coordinator) sweepOldLayout(ctx context.Context, ids ownedIDs) (int, er
 // absent client's last values out of it.
 func (c *Coordinator) collectOldLayout(ctx context.Context) (map[string][]byte, error) {
 	root, site := c.topics.name(), c.topics.site
-	filters := []string{root + "/" + site + "/#", root + "/" + bridgeSegment + "/+"}
-
-	var (
-		mu     sync.Mutex
-		found  = map[string][]byte{}
-		closed atomic.Bool
-	)
-	collect := func(msg *mqtt.Message) {
-		// Runs inline in the MQTT read loop: a check, a copy and a map
-		// write, nothing that publishes. An empty payload is a topic
-		// already cleared, and a live message is not the old layout's
-		// leftover.
-		if closed.Load() || !msg.Retain || len(msg.Payload) == 0 {
-			return
-		}
-		payload := append([]byte(nil), msg.Payload...)
-		mu.Lock()
-		found[msg.Topic] = payload
-		mu.Unlock()
-	}
-
-	subscribed := make([]string, 0, len(filters))
-	defer func() {
-		// Its own context: the caller's may be cancelled, which is
-		// exactly when leaving a wildcard subscription installed for the
-		// process lifetime would do the most harm.
-		u, ok := c.sub.(unsubscriber)
-		if !ok {
-			return
-		}
-		teardown, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		for _, f := range subscribed {
-			if err := u.Unsubscribe(teardown, f); err != nil {
-				c.log.Warn("coordinator.migration_unsubscribe_failed",
-					slog.String("filter", f), slog.String("err", err.Error()))
-			}
-		}
-	}()
-	for _, f := range filters {
-		if _, err := c.sub.Subscribe(ctx, f, mqtt.QoS0, collect); err != nil {
-			return nil, err
-		}
-		subscribed = append(subscribed, f)
-	}
-
-	timer := time.NewTimer(c.reconcileWindow)
-	select {
-	case <-timer.C:
-	case <-ctx.Done():
-		timer.Stop()
-	}
-	closed.Store(true)
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	mu.Lock()
-	defer mu.Unlock()
-	return maps.Clone(found), nil
+	return c.readRetained(ctx, []string{root + "/" + site + "/#", root + "/" + bridgeSegment + "/+"})
 }
 
 // evictOldLayout clears every topic of old that [oldLayoutTopic] accepts

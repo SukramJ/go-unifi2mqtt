@@ -44,6 +44,9 @@ type retainedBroker struct {
 	store   map[string][]byte
 	history []published
 	subs    []brokerSub
+	// fail and failSub, when set, decide about one publish or subscription.
+	fail    func(topic string) error
+	failSub func(filter string) error
 }
 
 type brokerSub struct {
@@ -52,12 +55,19 @@ type brokerSub struct {
 }
 
 func newRetainedBroker(store map[string][]byte) *retainedBroker {
-	return &retainedBroker{store: maps.Clone(store)}
+	b := &retainedBroker{store: map[string][]byte{}}
+	maps.Copy(b.store, store)
+	return b
 }
 
 func (b *retainedBroker) Publish(_ context.Context, topic string, payload []byte, qos mqtt.QoS, retain bool, _ ...mqtt.PublishOption) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.fail != nil {
+		if err := b.fail(topic); err != nil {
+			return err
+		}
+	}
 	b.history = append(b.history, published{topic: topic, payload: string(payload), qos: qos, retain: retain})
 	if retain {
 		if len(payload) == 0 {
@@ -71,6 +81,12 @@ func (b *retainedBroker) Publish(_ context.Context, topic string, payload []byte
 
 func (b *retainedBroker) Subscribe(_ context.Context, filter string, _ mqtt.QoS, h mqtt.MessageHandler, _ ...mqtt.SubscribeOption) (mqtt.SubscribeResult, error) {
 	b.mu.Lock()
+	if b.failSub != nil {
+		if err := b.failSub(filter); err != nil {
+			b.mu.Unlock()
+			return mqtt.SubscribeResult{}, err
+		}
+	}
 	b.subs = append(b.subs, brokerSub{filter: filter, h: h})
 	var replay []*mqtt.Message
 	for topic, payload := range b.store {
@@ -431,8 +447,8 @@ func TestUpgradeFrom200RepairsAbsentClients(t *testing.T) {
 	// 2.0.0: the same first cycle, and a migration that is only the 1.x
 	// status sweep.
 	v200 := startProcess(t, broker, &logCapture{})
-	if err := v200.migrationRound(t.Context(), nil); err != nil {
-		t.Fatal(err)
+	if !v200.migrationRound(t.Context(), nil, newOwnedIDs()) {
+		t.Fatal("the round did not get through")
 	}
 	store := broker.snapshot()
 	if _, ok := store["unifi/bridge/status"]; ok {
@@ -587,7 +603,7 @@ func TestRepointLeavesWhatThisProcessPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := map[string][]byte{live: v130[live]}
-	res := c.repointLegacyConfigs(t.Context(), stale, v130, map[hass.Class]bool{hass.ClassDevice: true})
+	res := c.repointLegacyConfigs(t.Context(), stale, v130, map[hass.Class]bool{hass.ClassDevice: true}, newOwnedIDs())
 	if res.retracted != 0 || res.repointed != 0 {
 		t.Errorf("settled a config this process published: %+v", res)
 	}

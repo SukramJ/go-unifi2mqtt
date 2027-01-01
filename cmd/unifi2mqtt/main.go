@@ -99,7 +99,10 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("unifi2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, *once, logger, level, capture); fatalErr(err) {
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, *configPath, *once, logger, level, capture)
+	stopSignals()
+	if fatalErr(err) {
 		logger.Error("unifi2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -126,7 +129,7 @@ const supervisedEnv = config.EnvPrefix + "SUPERVISED"
 // A daemon run (not --once) keeps diagnostic reports: one for the start,
 // whose steps are the config, the console, the site and the broker, and
 // those the coordinator and the classic layer cut later.
-func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+func run(ctx context.Context, configPath string, once bool, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
 	var cfgRef atomic.Pointer[config.Config]
 	var consoleVersion atomic.Value
 	consoleVersion.Store("")
@@ -181,43 +184,153 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 		}
 	}
 
-	sigCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stopSignals()
-	// The graceful shutdown path, reachable from a signal and from the
-	// maintenance restart alike: cancelling it ends the bridge, whose
-	// deferred disconnect writes `<name>/connected` 0, and run returns
-	// nil — exit 0, for the supervisor to restart.
-	ctx, cancel := context.WithCancel(sigCtx)
-	defer cancel()
-
 	// The console's records name it, so its reports find them.
 	consoleLog := logger.With(slog.String("subject", diag.Subject))
-	dial := connect
-	if !once {
-		dial = connectWaiting
+	if once {
+		client, site, _, err := connect(ctx, cfg, consoleLog, startup)
+		if err != nil {
+			return err
+		}
+		// Only for its login, which the log shows.
+		if _, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)),
+			nil, capture.Redactor().AddRotatingSecret); err != nil {
+			return err
+		}
+		return inventory(ctx, client, cfg, site, logger)
 	}
-	client, site, info, err := dial(ctx, cfg, consoleLog, startup)
+
+	// The graceful shutdown path, reachable from a signal and from the
+	// maintenance restart alike: cancelling it ends the bridge, which then
+	// writes `<name>/connected` 0, and run returns
+	// nil — exit 0, for the supervisor to restart.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	// The store is only allocated with the web UI: without it the daemon
+	// stays a pure MQTT bridge and keeps no second copy of every device.
+	var store *state.Store
+	if cfg.WebEnable {
+		store = state.New(time.Now())
+	}
+	waiting := coordinator.New(coordinator.Deps{Cfg: cfg, Store: store, Logger: logger})
+	defer waiting.Close()
+	session, err := newMQTTSession(cfg, mqttTLS, waiting, logger)
 	if err != nil {
 		return err
 	}
-	consoleVersion.Store(info.ApplicationVersion)
-	startup.Identify("site", diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
-	if untested, verified := versionUntested(info.ApplicationVersion); untested {
-		startup.Finding(diagreport.Finding{
-			Check: diag.CheckVersion, Result: diagreport.FindingWarn,
-			Detail: "UniFi Network " + info.ApplicationVersion + " is older than " + verified + ", the version this bridge is verified against",
-		})
-	} else {
-		startup.Finding(diagreport.Finding{Check: diag.CheckVersion, Result: diagreport.FindingOK})
-	}
+	actions := &lateOnboarding{}
+	start := newStartReport(startup, 2)
 
-	// The facade combines the official client with the optional classic
-	// one, so nothing below needs to know which surface answers a call.
-	// Its switches become the classic layer's connection reports, and its
-	// login the start report's finding.
-	classicAttempts := &diag.Attempts{Store: reports, FailAfter: 1}
-	ids := append(diag.Identifiers(cfg), diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
-	observe := func(c unifi.Capability, cerr error) {
+	// The page beside everything else, and not in the group: nothing of it
+	// ends the bridge, and its last requests must not hold up the 0.
+	webCtx, stopWeb := context.WithCancel(ctx)
+	defer stopWeb()
+	webDone := make(chan struct{})
+	go func() {
+		defer close(webDone)
+		if !cfg.WebEnable {
+			return
+		}
+		srv := web.New(cfg, store, logger, web.Diagnostics{Reports: reports, Onboarding: actions})
+		if werr := srv.Run(webCtx); fatalErr(werr) {
+			logger.Error("unifi2mqtt.web_failed", slog.String("err", werr.Error()),
+				slog.String("effect", "no web page; the bridge goes on"))
+		}
+	}()
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		step := start.Step(diag.StepMQTT)
+		err := connectBroker(gctx, session.lifecycle, logger, func(err error) {
+			step.End(err)
+			start.Finish(err)
+		})
+		step.End(err)
+		if err != nil {
+			return fmt.Errorf("unifi2mqtt: mqtt start: %w", err)
+		}
+		start.partDone()
+		logger.Info("unifi2mqtt.mqtt_connected",
+			slog.String("broker", cfg.MQTTBrokerURL()),
+			slog.String("client_id", cfg.ClientID()),
+			slog.String("name", cfg.MQTTTopic),
+			slog.Bool("maintenance", cfg.MQTTMaintenance))
+		return nil
+	})
+	g.Go(func() error {
+		client, site, info, err := connectWaiting(gctx, cfg, consoleLog, start.Recorder, store)
+		if err != nil {
+			return err
+		}
+		consoleVersion.Store(info.ApplicationVersion)
+		start.Identify("site", diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
+		start.Finding(versionFinding(info.ApplicationVersion))
+		// Refused before anything of the site is published: one spelled like
+		// a reserved item would share a level with `bridge` or a function.
+		step := start.Step(diag.StepTopics)
+		err = coordinator.CheckTopics(cfg.MQTTTopic, site)
+		step.End(err)
+		if err != nil {
+			return err
+		}
+		ids := append(diag.Identifiers(cfg), diag.SiteIdentifiers(site.ID, site.Name, site.Internal)...)
+		facade, err := buildFacade(gctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)),
+			classicObserver(reports, start.Recorder, ids), capture.Redactor().AddRotatingSecret)
+		if err != nil {
+			return err
+		}
+		start.partDone()
+
+		c := coordinator.New(coordinator.Deps{
+			Cfg:          cfg,
+			Site:         site,
+			Source:       facade,
+			Capabilities: facade,
+			Store:        store,
+			Info:         info,
+			Logger:       logger,
+			SetLogLevel:  hapub.LevelVarSetter(level),
+			Supervised:   hapub.DetectSupervised(supervisedEnv),
+			Shutdown:     cancel,
+			Reports:      reports,
+			Identifiers:  diag.Identifiers(cfg),
+			Heads:        heads,
+			SiteDevice:   web.SiteID(site),
+		})
+		session.wire(c)
+		actions.p.Store(c.Onboarding(web.SiteID(site)))
+		session.hand.take(gctx, c)
+		return c.Run(gctx)
+	})
+	err = g.Wait()
+	stopWeb()
+	// Once nothing publishes any more: a late poll must not write 2 after it.
+	//nolint:contextcheck // a fresh context on purpose, see stop.
+	session.stop(logger)
+	if c := session.hand.last(); c != nil {
+		c.Close()
+	}
+	<-webDone
+	return err
+}
+
+// versionFinding is the start report's word on the console's version.
+func versionFinding(v string) diagreport.Finding {
+	untested, verified := versionUntested(v)
+	if !untested {
+		return diagreport.Finding{Check: diag.CheckVersion, Result: diagreport.FindingOK}
+	}
+	return diagreport.Finding{
+		Check: diag.CheckVersion, Result: diagreport.FindingWarn,
+		Detail: "UniFi Network " + v + " is older than " + verified + ", the version this bridge is verified against",
+	}
+}
+
+// classicObserver turns the classic layer's switches into its connection
+// reports, and its login into the start report's finding.
+func classicObserver(reports *diagreport.Store, startup *diagreport.Recorder, ids []string) func(unifi.Capability, error) {
+	attempts := &diag.Attempts{Store: reports, FailAfter: 1}
+	return func(c unifi.Capability, cerr error) {
 		step := string(c)
 		if c == unifi.CapLogin {
 			step = diag.StepClassicLogin
@@ -230,41 +343,8 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 			}
 			startup.Finding(finding)
 		}
-		if reports != nil {
-			classicAttempts.Attempt(diag.Attempt{Subject: diag.ClassicSubject, Step: step, Quiet: true, Identifiers: ids})(cerr)
-		}
+		attempts.Attempt(diag.Attempt{Subject: diag.ClassicSubject, Step: step, Quiet: true, Identifiers: ids})(cerr)
 	}
-	facade, err := buildFacade(ctx, cfg, client, site, logger.With(slog.String("subject", diag.ClassicSubject)), observe, capture.Redactor().AddRotatingSecret)
-	if err != nil {
-		return err
-	}
-
-	if once {
-		return inventory(ctx, client, cfg, site, logger)
-	}
-	// Refused before anything is published: a site spelled like a
-	// reserved item would share a level with `bridge` or a function.
-	step = startup.Step(diag.StepTopics)
-	err = coordinator.CheckTopics(cfg.MQTTTopic, site)
-	step.End(err)
-	if err != nil {
-		return err
-	}
-	return bridge(ctx, cfg, mqttTLS, facade, facade, site, info, logger, maintenance{
-		setLogLevel: hapub.LevelVarSetter(level),
-		supervised:  hapub.DetectSupervised(supervisedEnv),
-		shutdown:    cancel,
-	}, diagnostics{reports: reports, heads: heads, startup: startup, ids: diag.Identifiers(cfg)})
-}
-
-// diagnostics is what the bridge hands on of the diagnostic reports: the
-// store, the start report it finishes once the broker answers, and the
-// configuration's identifiers.
-type diagnostics struct {
-	reports *diagreport.Store
-	heads   *diagreport.Heads
-	startup *diagreport.Recorder
-	ids     []string
 }
 
 // beginStartup opens the start report; without a store (--once) it is
@@ -274,15 +354,6 @@ func beginStartup(reports *diagreport.Store) *diagreport.Recorder {
 		return nil
 	}
 	return reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
-}
-
-// maintenance is what the mqtt-smarthome maintenance topics act on: the
-// daemon's real log level, the supervisor question, and its real
-// graceful shutdown.
-type maintenance struct {
-	setLogLevel func(slog.Level)
-	supervised  func() bool
-	shutdown    func()
 }
 
 // connect builds the console client, probes the API and resolves the
@@ -340,16 +411,21 @@ func connect(
 // booting or busy is tried again with bounded backoff (CONCEPT.md §1). Only
 // what waiting does not change ends the start: refused credentials, a client
 // that cannot be built, a site the console does not have, and the end of ctx.
-// The first failure ends the start report, whose step then names the reason.
+// The first failure ends the start report, whose step then names the reason,
+// and the page shows the last one.
 func connectWaiting(
 	ctx context.Context,
 	cfg *config.Config,
 	logger *slog.Logger,
 	startup *diagreport.Recorder,
+	store *state.Store,
 ) (*integration.Client, model.Site, model.ControllerInfo, error) {
 	backoff := time.Second
 	for {
 		client, site, info, err := connect(ctx, cfg, logger, startup)
+		if err == nil && store != nil {
+			store.ClearError(consoleLoop)
+		}
 		if err == nil || !waitFor(err) {
 			return client, site, info, err
 		}
@@ -357,6 +433,9 @@ func connectWaiting(
 			return nil, model.Site{}, model.ControllerInfo{}, ctx.Err()
 		}
 		startup.Finish(err)
+		if store != nil {
+			store.PollFailed(consoleLoop, err, time.Now())
+		}
 		logger.Warn("unifi2mqtt.console_start_retry",
 			slog.String("err", err.Error()), slog.Duration("retry_in", backoff))
 		select {
@@ -367,6 +446,10 @@ func connectWaiting(
 		backoff = min(2*backoff, time.Minute)
 	}
 }
+
+// consoleLoop is the first contact with the console on the page, beside the
+// poll loops that follow it.
+const consoleLoop = "console"
 
 // errConsoleSetup marks a client that cannot be built from the configuration,
 // such as one with an unusable CA file.
@@ -382,49 +465,19 @@ func waitFor(err error) bool {
 	return true
 }
 
-// bridge runs the daemon proper: it opens the broker session, wires the
-// availability topic to the MQTT will, and hands both transports to the
-// coordinator.
-func bridge(
-	ctx context.Context,
-	cfg *config.Config,
-	tlsConfig *tls.Config,
-	source coordinator.Source,
-	caps coordinator.Capabilities,
-	site model.Site,
-	info model.ControllerInfo,
-	logger *slog.Logger,
-	mnt maintenance,
-	dg diagnostics,
-) error {
-	// The coordinator owns the topic layout, so it also decides where
-	// availability lives — main only needs the string to build the will.
-	// The store is only allocated with the web UI: without it the daemon
-	// stays a pure MQTT bridge and keeps no second copy of every device.
-	var store *state.Store
-	if cfg.WebEnable {
-		store = state.New(time.Now())
-	}
+// mqttSession is the broker link: the client, the circuit breaker in front of
+// it, and who hears of its connections.
+type mqttSession struct {
+	client    *mqtt.TCPClient
+	breaker   *mqtt.Breaker
+	lifecycle *mqtt.Lifecycle
+	hand      *handover
+}
 
-	// The MQTT client is built after the coordinator (it needs the will
-	// topic the coordinator owns), so the subscriber is handed over with
-	// SetSubscriber once it exists.
-	c := coordinator.New(coordinator.Deps{
-		Cfg:          cfg,
-		Site:         site,
-		Source:       source,
-		Capabilities: caps,
-		Store:        store,
-		Info:         info,
-		Logger:       logger,
-		SetLogLevel:  mnt.setLogLevel,
-		Supervised:   mnt.supervised,
-		Shutdown:     mnt.shutdown,
-		Reports:      dg.reports,
-		Identifiers:  dg.ids,
-		Heads:        dg.heads,
-		SiteDevice:   web.SiteID(site),
-	})
+// newMQTTSession builds the broker link without connecting it. waiting is the
+// coordinator that holds it until the console is known; the instance's name is
+// all it needs for the will.
+func newMQTTSession(cfg *config.Config, tlsConfig *tls.Config, waiting *coordinator.Coordinator, logger *slog.Logger) (*mqttSession, error) {
 	// The Last Will is part of CONNECT, so the client needs it before it
 	// exists — and the will is the discovery runtime's own statement, so
 	// the coordinator (which owns the topic layout the runtime derives
@@ -432,13 +485,11 @@ func bridge(
 	// respelled: a will on a topic no published entity references would
 	// leave every entity available after a crash, showing the last value
 	// it ever saw.
-	will, err := c.Will()
+	will, err := waiting.Will()
 	if err != nil {
-		return fmt.Errorf("unifi2mqtt: mqtt will: %w", err)
+		return nil, fmt.Errorf("unifi2mqtt: mqtt will: %w", err)
 	}
-	defer c.Close()
-
-	mqttClient := mqtt.NewTCPClient(mqtt.TCPConfig{
+	client := mqtt.NewTCPClient(mqtt.TCPConfig{
 		BrokerURL:  cfg.MQTTBrokerURL(),
 		ClientID:   cfg.ClientID(),
 		Username:   cfg.MQTTLogin,
@@ -446,7 +497,7 @@ func bridge(
 		KeepAlive:  keepAlive,
 		CleanStart: true,
 		// The will covers ungraceful death with `<name>/connected` 0; the
-		// OnConnect hook below publishes the current level, and the
+		// OnConnect hook publishes the current level, and the
 		// shutdown path re-publishes 0 because a clean DISCONNECT
 		// suppresses the will. Without the announce, one network blip
 		// would leave the retained topic stuck at 0 for the rest of the
@@ -455,21 +506,30 @@ func bridge(
 		TLSConfig: tlsConfig,
 		Logger:    logger,
 	})
-
 	// The circuit breaker addresses the case the reconnect loop cannot
 	// see: TCP up, but the broker stopped acknowledging. Without it
 	// every publish would block for the full ack timeout, and a poll
 	// cycle publishing hundreds of topics would stall for minutes.
-	breaker := mqtt.NewBreaker(mqttClient, mqtt.BreakerConfig{
+	breaker := mqtt.NewBreaker(client, mqtt.BreakerConfig{
 		OnStateChange: func(from, to mqtt.BreakerState) {
 			logger.Warn("unifi2mqtt.mqtt_breaker_state",
 				slog.String("from", from.String()),
 				slog.String("to", to.String()))
 		},
 	})
-	// Must happen before Start: the lifecycle calls OnConnect from
-	// inside its first connect, and that hook publishes.
-	c.SetPublisher(breaker)
+	s := &mqttSession{
+		client: client, breaker: breaker, lifecycle: newMQTTLifecycle(client, breaker),
+		hand: &handover{waiting: waiting},
+	}
+	s.wire(waiting)
+	s.lifecycle.OnConnect(s.hand.onConnect)
+	s.lifecycle.OnDisconnect(s.hand.onDisconnect)
+	return s, nil
+}
+
+// wire gives c its way to the broker.
+func (s *mqttSession) wire(c *coordinator.Coordinator) {
+	c.SetPublisher(s.breaker)
 	// The bridge availability marker goes around the breaker. On a
 	// reconnect the lifecycle's first OnConnect callback resets the
 	// breaker (newMQTTLifecycle), so the `connected` announcement that
@@ -480,65 +540,15 @@ func bridge(
 	// circuit, and the shutdown path, where a graceful DISCONNECT
 	// suppresses the will, so a marker the breaker refused would leave a
 	// retained 2 standing forever. Under `availability_mode: "all"` one
-	// lost marker greys out the whole fleet, and nothing retries it.
-	c.SetDirectPublisher(mqttClient)
+	// lost marker greys out the whole fleet.
+	c.SetDirectPublisher(s.client)
 	// Subscriptions go to the client directly rather than through the
 	// breaker: they are startup-path calls with their own SUBACK-bounded
 	// wait, and must not be rejected during a publish-side brownout.
-	c.SetSubscriber(mqttClient)
-
-	lifecycle := newMQTTLifecycle(mqttClient, breaker)
-	lifecycle.OnConnect(c.OnConnect)
-
-	// Lifecycle.Start makes exactly one connect attempt and reports its
-	// outcome, so a broker that is still booting — the power-outage
-	// case, where the daemon and the broker start together — has to be
-	// retried here rather than treated as a fatal configuration error.
-	// The zero RetryConfig is 1s growing to 30s and keeps trying until
-	// ctx is done, which is what a daemon wants.
-	step := dg.startup.Step(diag.StepMQTT)
-	err = mqtt.ConnectWithRetry(ctx, lifecycle, mqtt.RetryConfig{Logger: logger})
-	step.End(err)
-	if err != nil {
-		return fmt.Errorf("unifi2mqtt: mqtt start: %w", err)
-	}
-	// The start is done once the broker answers; the coordinator's polls
-	// report on their own.
-	dg.startup.Finish(nil)
-	logger.Info("unifi2mqtt.mqtt_connected",
-		slog.String("broker", cfg.MQTTBrokerURL()),
-		slog.String("client_id", cfg.ClientID()),
-		slog.String("name", cfg.MQTTTopic),
-		slog.Bool("maintenance", cfg.MQTTMaintenance))
-
-	//nolint:contextcheck // disconnect deliberately uses a fresh context;
-	// the run context is already cancelled when this defer fires.
-	defer disconnect(c, lifecycle, logger)
-
-	if !cfg.WebEnable {
-		return c.Run(ctx)
-	}
-
-	// Run the bridge and the web server together: either returning — a
-	// fatal coordinator error or a failed bind — cancels the other
-	// through the shared context.
-	wd := web.Diagnostics{Reports: dg.reports}
-	if dg.reports != nil {
-		wd.Onboarding = c.Onboarding(web.SiteID(site))
-	}
-	srv := web.New(cfg, store, logger, wd)
-
-	g, gctx := errgroup.WithContext(ctx)
-	g.Go(func() error { return c.Run(gctx) })
-	g.Go(func() error { return srv.Run(gctx) })
-
-	if err := g.Wait(); err != nil && !errors.Is(err, context.Canceled) {
-		return err
-	}
-	return nil
+	c.SetSubscriber(s.client)
 }
 
-// disconnect writes `<name>/connected` 0 and closes the broker session.
+// stop writes `<name>/connected` 0 and closes the broker session.
 //
 // It deliberately builds a fresh context instead of taking the run
 // context: by the time this runs the run context is already cancelled,
@@ -546,12 +556,11 @@ func bridge(
 // leave the retained `<name>/connected` stuck at its last level until
 // the keep-alive expires. The fresh context is bounded so a hung broker
 // cannot hold up a systemd stop either.
-func disconnect(c *coordinator.Coordinator, lc *mqtt.Lifecycle, logger *slog.Logger) {
+func (s *mqttSession) stop(logger *slog.Logger) {
 	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-
-	c.AnnounceOffline(ctx)
-	if err := lc.Stop(ctx); err != nil {
+	s.hand.announceOffline(ctx)
+	if err := s.lifecycle.Stop(ctx); err != nil {
 		logger.Debug("unifi2mqtt.mqtt_stop", slog.String("err", err.Error()))
 	}
 }
@@ -876,11 +885,10 @@ func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecy
 	return lc
 }
 
-// openReports opens the diagnostic report store in diag.Dir; a directory
-// that cannot be created is no reason not to run: the reports then stay in
-// memory.
+// openReports opens the diagnostic report store in diag.Dir. While it cannot
+// write there the reports stay in memory.
 func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], consoleVersion func() string, onReport func(diagreport.Summary)) *diagreport.Store {
-	opts := diagreport.Options{
+	reports, err := diagreport.Open(diagreport.Options{
 		Dir:         diag.Dir(os.Getenv),
 		Bridge:      diag.Bridge(),
 		Capture:     capture,
@@ -890,17 +898,9 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Environment: diag.Environment(cfg.Load, consoleVersion),
 		OnReport:    onReport,
 		Logger:      logger,
-	}
-	reports, err := diagreport.Open(opts)
-	if err == nil {
-		return reports
-	}
-	logger.Warn("diagreport.open", slog.String("err", err.Error()),
-		slog.String("note", "diagnostic reports are kept in memory only"))
-	opts.Dir = ""
-	reports, err = diagreport.Open(opts)
+	})
 	if err != nil {
-		// Open fails only on its directory; without one it cannot.
+		// Open returns no error; this is for a go-bridgeui that would.
 		panic("diagreport: " + err.Error())
 	}
 	return reports

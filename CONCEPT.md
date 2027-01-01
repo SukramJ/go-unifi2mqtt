@@ -803,6 +803,21 @@ power-saving smartphones regularly drop out of the client list. Without a
 grace period every presence automation flaps. An `AWAY_TIMEOUT` below
 `2 × REFRESH_CLIENTS` is flagged with a warning during validation.
 
+The time in which the client list could not be read is no absence: it is left out
+of the grace time. A client's access point may be the last thing to come back
+after an update of the console.
+
+Nobody but the next run can say that somebody left while the daemon was stopped.
+So at the start it reads what the broker holds under
+`<name>/status/<site>/client/#`. Every client that is `home` there and not listed
+by the console gets the grace time from then on, and then `state` `not_home`,
+`online` `false` and no `ip`; its attributes stay as they were. Such a client is
+not on the page, does not count towards §6.3's total, and is a new one when it
+returns.
+
+While the classic layer does not answer, known clients keep the SSID they had
+last. Otherwise an SSID filter would show all of them as away.
+
 ### 6.5 Availability and orphans
 
 - Every entity's availability list starts with `unifi/connected`, available
@@ -829,7 +844,23 @@ grace period every presence automation flaps. An `AWAY_TIMEOUT` below
   announced at once. Ports and radios of a device whose detail request failed
   stay. Until a missing device is removed its status items keep their last
   values, `online` included: it can read `true` for a device the console no
-  longer lists, and without a time limit while the list is empty.
+  longer lists, and without a time limit while the list is empty. With the
+  removal `online` becomes `false`.
+
+  An SSID the WLAN catalogue no longer has is removed by the same rule, with
+  `REFRESH_STATIC`: its switch and its status items.
+
+  What the broker does not take, a config or a removal, stays owed and is sent
+  again with a growing pause (2 s to 30 s) and with the next connection. The
+  daemon remembers the config of every object it announced, so a broker without
+  its store also gets those of clients that are away.
+
+  *A device that went while the daemon was stopped* keeps its entities, by what
+  follows below, but must not read as reachable: at the start the daemon reads
+  `<name>/status/<site>/device/+/online` back, and a device that is `true` there
+  and never listed gets `false` by the same rule. In the same pass it clears the
+  status items of options that are switched off: clients, site health, signal,
+  block and locate.
 
   *Across runs*, that memory does not exist. A config written by an earlier
   version under a different key, by a device unplugged while the daemon was
@@ -1067,7 +1098,7 @@ a broker that lost its retained store. The key is ignored if still set.
 - `5xx`/network errors → exponential backoff (from 1 s, at most 60 s) plus up
   to 25 % jitter.
 - Both are tried `HTTP_RETRIES` times; then the request has failed and the
-  loop goes on at its normal cadence.
+  loop tries again after a minute, then after twice that, at most its interval (§9).
 - A command as a whole ends after (`HTTP_RETRIES` + 1) × (`HTTP_TIMEOUT` +
   1 minute), at most 15 minutes, so that one held up by the console does not
   hold the ones behind it.
@@ -1097,13 +1128,20 @@ a broker that lost its retained store. The key is ignored if still set.
 
 | Situation                     | Behaviour                                                                                                                                   |
 | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Console or broker missing at start | the web page starts first; both are tried again beside each other, `unifi/connected` is `1` while only the console is missing |
+| Web port taken                | the error is logged and the port tried again (1 s to 30 s); the bridge runs without its page |
 | Console unreachable           | backoff retry, publish `unifi/status/bridge/error`; a failed device poll sets `unifi/connected` to `1`, so entities are unavailable until the console answers |
 | API key invalid               | fatal at startup; later `unifi/connected` `1`, a report, and retries with a growing pause (§8.4)                                            |
 | Classic login fails           | warning, classic capabilities off until a retry succeeds (§8.4), the official path keeps running                                            |
 | Unknown response field        | ignore (`json.Decoder` without `DisallowUnknownFields`)                                                                                     |
 | Expected field missing        | zero value — not an error                                                                                                                   |
-| MQTT broker gone              | the `go-mqtt` lifecycle reconnects; the `Breaker` keeps publishes from hanging on the ack timeout                                            |
+| A poll fails                  | tried again after a minute, then after twice as long each time, at most at its own interval |
+| Network details missing       | the network keeps the subnets read before; without any the static poll is repeated as above |
+| Site health without an answer for 10 min | its values are cleared, the entities stay (unknown in Home Assistant) |
+| MQTT broker gone              | the `go-mqtt` lifecycle reconnects, and what was not accepted is sent again (§6.5); the `Breaker` keeps publishes from hanging on the ack timeout                                            |
 | MQTT broker degraded          | `mqtt.Breaker` opens after 5 failures, publishes fail fast                                                                                   |
+| Actuator call gets no answer  | not sent a second time, unless no connection came about: a restart may already be under way |
+| Command waits over 2 min      | dropped, with a warning and a report |
 | Actuator call fails           | log the error, re-read state from the console (no optimistic update)                                                                        |
 | Unknown `DeviceState`         | published as `UNKNOWN`                                                                                                                       |
 
@@ -1188,7 +1226,7 @@ connection that failed or came back, and for a command that failed.
 | `SITE` matches no site; the site's reference is a reserved topic level  | `site-not-found`, `site-reserved` |
 | the console reports a version below the supported floor (a hint)        | `console-version-untested` |
 | the classic login is refused, or asks for a second factor               | `classic-login-failed`, `classic-2fa-required` |
-| a command: topic not routable, object unknown, classic layer off, `4xx` or an error in the body of a `200` (classic API), queue full | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full` |
+| a command: topic not routable, object unknown, classic layer off, `4xx` or an error in the body of a `200` (classic API), queue full, waited over two minutes | `command-unroutable`, `command-target-unknown`, `capability-unavailable`, `command-refused`, `command-queue-full`, `command-expired` |
 
 What the console says in an error body is quoted, not interpreted, apart
 from the classic API's `meta.msg` for an expired session and a second

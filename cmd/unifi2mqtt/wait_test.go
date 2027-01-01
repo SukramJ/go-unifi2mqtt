@@ -41,7 +41,7 @@ func TestStartWaitsForTheConsole(t *testing.T) {
 	}
 	capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
 	done := make(chan error, 1)
-	go func() { done <- run(path, false, slog.New(capture), new(slog.LevelVar), capture) }()
+	go func() { done <- run(t.Context(), path, false, slog.New(capture), new(slog.LevelVar), capture) }()
 
 	select {
 	case err := <-done:

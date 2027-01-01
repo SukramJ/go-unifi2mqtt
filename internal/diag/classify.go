@@ -77,6 +77,7 @@ func (r *Refusal) Error() string { return "refused: " + r.Event }
 const (
 	EventCommandRejected  = "coordinator.command_rejected"
 	EventCommandQueueFull = "coordinator.command_queue_full"
+	EventCommandExpired   = "coordinator.command_expired"
 )
 
 // Classify reads this bridge's failures into its codes and the common ones:
@@ -140,8 +141,11 @@ func startupFindings(r *diagreport.Report) (diagreport.Code, []string, bool) {
 func commandCode(err error) (diagreport.Code, []string, bool) {
 	ev := []string{err.Error()}
 	if rf, ok := errors.AsType[*Refusal](err); ok {
-		if rf.Event == EventCommandQueueFull {
+		switch rf.Event {
+		case EventCommandQueueFull:
 			return CodeCommandQueueFull, []string{rf.Event}, true
+		case EventCommandExpired:
+			return CodeCommandExpired, []string{rf.Event}, true
 		}
 		return diagreport.CodeCommandUnroutable, []string{rf.Event}, true
 	}

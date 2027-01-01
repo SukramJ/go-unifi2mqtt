@@ -23,6 +23,7 @@ import (
 	"io"
 	"log/slog"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -187,6 +188,10 @@ type Request struct {
 	// the request. For a login the repetition is one more attempt on an
 	// account the console is about to lock.
 	NoRateLimitRetry bool
+	// Once is for an action that would be carried out a second time, such as
+	// a power cycle: it is sent again only when it surely did not reach the
+	// console.
+	Once bool
 	// MaxBytes bounds the decompressed response; zero is
 	// [MaxResponseBytes].
 	MaxBytes int64
@@ -234,7 +239,7 @@ func (t *Transport) DoWithResponse(ctx context.Context, req Request) (*ResponseM
 		if err == nil {
 			return resp, nil
 		}
-		if attempt >= t.retries || !retryable(err) || req.NoRateLimitRetry && errors.Is(err, ErrRateLimited) {
+		if attempt >= t.retries || ctx.Err() != nil || !req.retry(err) {
 			return nil, err
 		}
 
@@ -272,10 +277,28 @@ func checkPath(path string) error {
 // whose answer broke off. Sending it again could carry it out twice.
 var errAnswerLost = errors.New("the console's answer broke off")
 
+// retry reports whether the request may be sent again after err.
+func (r *Request) retry(err error) bool {
+	switch {
+	case errors.Is(err, ErrRateLimited):
+		return !r.NoRateLimitRetry
+	case r.Once:
+		// Without a connection nothing was sent. Everything else may have
+		// reached the console, a proxy's 502 included.
+		op, ok := errors.AsType[*net.OpError](err)
+		return ok && op.Op == "dial"
+	case errors.Is(err, context.DeadlineExceeded):
+		// The time for one attempt is up, the caller's is not. What the
+		// console was told to do it may have done meanwhile.
+		return r.Method == http.MethodGet
+	}
+	return retryable(err)
+}
+
 // retryable reports whether err is worth another attempt. A cancelled
 // context never is — the caller is shutting down.
 func retryable(err error) bool {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, ErrResponseTooLarge) || errors.Is(err, errAnswerLost) {
