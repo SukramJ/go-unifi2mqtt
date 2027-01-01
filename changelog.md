@@ -1,3 +1,14 @@
+# [Unreleased]
+
+## Fixed
+
+- **The bridge waits for the console at start**: a console that does not answer
+  yet, as after a power cut or its own update, is tried again after 1 s at
+  first and at most every minute later. The bridge used to end when the retries
+  of one request were used up, and the add-on could stay stopped. Refused
+  credentials, an unknown `SITE` and a CA file that cannot be used still end the
+  start. `--once` does not wait.
+
 # Version 3.8.0 (2026-12-30)
 
 ## Added

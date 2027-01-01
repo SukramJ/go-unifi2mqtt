@@ -192,7 +192,11 @@ func run(configPath string, once bool, logger *slog.Logger, level *slog.LevelVar
 
 	// The console's records name it, so its reports find them.
 	consoleLog := logger.With(slog.String("subject", diag.Subject))
-	client, site, info, err := connect(ctx, cfg, consoleLog, startup)
+	dial := connect
+	if !once {
+		dial = connectWaiting
+	}
+	client, site, info, err := dial(ctx, cfg, consoleLog, startup)
 	if err != nil {
 		return err
 	}
@@ -298,7 +302,7 @@ func connect(
 		Logger:    logger,
 	})
 	if err != nil {
-		return nil, model.Site{}, model.ControllerInfo{}, err
+		return nil, model.Site{}, model.ControllerInfo{}, fmt.Errorf("%w: %w", errConsoleSetup, err)
 	}
 
 	client := integration.New(integration.Config{
@@ -330,6 +334,52 @@ func connect(
 		slog.String("id", site.ID))
 
 	return client, site, info, nil
+}
+
+// connectWaiting is [connect] for the daemon: a console that is away, still
+// booting or busy is tried again with bounded backoff (CONCEPT.md §1). Only
+// what waiting does not change ends the start: refused credentials, a client
+// that cannot be built, a site the console does not have, and the end of ctx.
+// The first failure ends the start report, whose step then names the reason.
+func connectWaiting(
+	ctx context.Context,
+	cfg *config.Config,
+	logger *slog.Logger,
+	startup *diagreport.Recorder,
+) (*integration.Client, model.Site, model.ControllerInfo, error) {
+	backoff := time.Second
+	for {
+		client, site, info, err := connect(ctx, cfg, logger, startup)
+		if err == nil || !waitFor(err) {
+			return client, site, info, err
+		}
+		if ctx.Err() != nil {
+			return nil, model.Site{}, model.ControllerInfo{}, ctx.Err()
+		}
+		startup.Finish(err)
+		logger.Warn("unifi2mqtt.console_start_retry",
+			slog.String("err", err.Error()), slog.Duration("retry_in", backoff))
+		select {
+		case <-ctx.Done():
+			return nil, model.Site{}, model.ControllerInfo{}, ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(2*backoff, time.Minute)
+	}
+}
+
+// errConsoleSetup marks a client that cannot be built from the configuration,
+// such as one with an unusable CA file.
+var errConsoleSetup = errors.New("unifi2mqtt: console client")
+
+// waitFor reports whether the console may answer differently later.
+func waitFor(err error) bool {
+	for _, final := range []error{errConsoleSetup, unifi.ErrUnauthorized, unifi.ErrForbidden, unifi.ErrSiteNotFound, context.Canceled} {
+		if errors.Is(err, final) {
+			return false
+		}
+	}
+	return true
 }
 
 // bridge runs the daemon proper: it opens the broker session, wires the

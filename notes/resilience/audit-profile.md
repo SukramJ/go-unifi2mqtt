@@ -71,7 +71,7 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, readable CA file | the process ends with exit 1 | read at start only | `internal/config`, `unifi.NewTransport` |
-| Console | the request is tried again `HTTP_RETRIES` times (3) with a growing wait, then the process ends with exit 1 | `connected` is 1 after a failed device poll; the loops go on at their interval | `connect` in `cmd/unifi2mqtt/main.go`, `internal/unifi/transport.go` |
+| Console | the request is tried again `HTTP_RETRIES` times (3) with a growing wait, then the start tries again, at most every minute; refused credentials and an unknown site end it | `connected` is 1 after a failed device poll; the loops go on at their interval | `connect` in `cmd/unifi2mqtt/main.go`, `internal/unifi/transport.go` |
 | API key and role | 401 or 403 ends the process | the bridge goes on and asks less often, every 15 min at most | `internal/coordinator` |
 | Classic login | its functions are off until a retry succeeds; the official interface goes on | tried again after 1 min, growing to 30 min; a refused login after 15 min, growing to 6 h | `CONCEPT.md` §8.4 |
 | MQTT broker | tried again after 1 s, growing to 30 s, without end | go-mqtt reconnects; then `connected`, `info`, status items and configs go out again | `mqtt.ConnectWithRetry`, `OnConnect` |
@@ -121,7 +121,7 @@ console is used (`CONCEPT.md` §11.3).
 | `test` job: `TestMigrationSweepClearsOnlyThisInstancesOldLayout` | old topics go, those of others stay | a real broker |
 | `test` job: `TestReconcileNeverSweepsBeforeItsSourceReported`, `TestEmptyDeviceListRemovesNothing`, `TestMissingDeviceIsRemovedByTheRule` | no removal without good reason | a restart between two polls |
 | `test` job: `TestReconnectRepublishesEverything` | status items after a broker lost its store | changes during the outage |
-| `test` job: `TestRefusalWhileRunningDoesNotEndTheDaemon` | three hours of 401 or 403 in simulated time | a console that is missing at start |
+| `test` job: `TestRefusalWhileRunningDoesNotEndTheDaemon` | three hours of 401 or 403 in simulated time | a console that is missing at start: `TestStartWaitsForTheConsole` |
 | `test` job: `TestKnownClientsAreBounded` | 750 clients with changing addresses in one run | what earlier runs left |
 | `lint`, `build` jobs, weekly `macos` | static checks, the build, the tests on macOS | behaviour in an outage |
 

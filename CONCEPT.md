@@ -1071,6 +1071,9 @@ a broker that lost its retained store. The key is ignored if still set.
 - A command as a whole ends after (`HTTP_RETRIES` + 1) × (`HTTP_TIMEOUT` +
   1 minute), at most 15 minutes, so that one held up by the console does not
   hold the ones behind it.
+- No answer at startup, or no Integration API (yet) → the daemon waits and
+  tries again, after 1 s at first and at most 1 minute later. `--once` does
+  not wait.
 - `401`/`403` at startup → **the daemon ends** with that error: the
   credentials or the role behind them are wrong.
 - `401`/`403` in a poll loop later on → the loop skips more and more of its
