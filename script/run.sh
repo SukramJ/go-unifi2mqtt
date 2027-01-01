@@ -43,14 +43,23 @@ if bashio::config.has_value 'mqtt_tls_ca'; then
 fi
 # Zero-config: when mqtt_server is left empty, borrow the broker the
 # Supervisor already knows about (the HA MQTT integration / core-mosquitto
-# add-on) via the mqtt service. An explicit mqtt_server always wins; if
-# nothing is set and no service is offered, fall back to core-mosquitto:1883.
+# add-on) via the mqtt service. An explicit mqtt_server always wins.
+# Until the service is offered the add-on waits.
 if bashio::config.has_value 'mqtt_server'; then
   export UNIFI_MQTT_SERVER="$(bashio::config 'mqtt_server')"
   export UNIFI_MQTT_PORT="$(bashio::config 'mqtt_port')"
   export UNIFI_MQTT_LOGIN="$(bashio::config 'mqtt_login')"
   export UNIFI_MQTT_PASSWORD="$(bashio::config 'mqtt_password')"
-elif bashio::services.available 'mqtt'; then
+else
+  # After a power cut this add-on can start before the broker's.
+  waited=0
+  until bashio::services.available 'mqtt'; do
+    if [ $((waited % 60)) -eq 0 ]; then
+      bashio::log.warning "mqtt_server is empty and Home Assistant offers no MQTT service yet; waiting for it. For a broker of your own set mqtt_server."
+    fi
+    waited=$((waited + 5))
+    sleep 5
+  done
   bashio::log.info "mqtt_server empty; using the Home Assistant MQTT service."
   export UNIFI_MQTT_SERVER="$(bashio::services 'mqtt' 'host')"
   export UNIFI_MQTT_PORT="$(bashio::services 'mqtt' 'port')"
@@ -62,10 +71,6 @@ elif bashio::services.available 'mqtt'; then
     export UNIFI_MQTT_TLS="true"
     mqtt_port_speaks_tls=1
   fi
-else
-  bashio::log.warning "mqtt_server empty and no MQTT service offered; falling back to core-mosquitto:1883."
-  export UNIFI_MQTT_SERVER="core-mosquitto"
-  export UNIFI_MQTT_PORT="1883"
 fi
 # With TLS switched on by hand, 1883 is the form's default (or the plain
 # port of the borrowed broker) and not a choice: leave the port out, and

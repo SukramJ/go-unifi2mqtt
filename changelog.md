@@ -2,6 +2,9 @@
 
 ## Fixed
 
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
 - **The bridge waits for the console at start**: a console that does not answer
   yet, as after a power cut or its own update, is tried again after 1 s at
   first and at most every minute later. The bridge used to end when the retries
