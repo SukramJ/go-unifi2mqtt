@@ -29,6 +29,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -186,6 +187,10 @@ type Coordinator struct {
 	// missing counts, per device in seen, the device polls in a row that
 	// did not list it; see [Coordinator.sweepDevices].
 	missing map[model.MAC]absence
+	// left is the devices the broker holds as online and no poll of this run
+	// has listed, with the polls since; offlineDue those to be said offline.
+	left       map[model.MAC]absence
+	offlineDue map[model.MAC]bool
 	// listEmpty records that the last device poll listed no device.
 	listEmpty bool
 	// announced maps a device to the discovery config topics it created,
@@ -197,6 +202,10 @@ type Coordinator struct {
 	// clients holds presence state between polls: a client is only
 	// declared away after AWAY_TIMEOUT, not on the first missed poll.
 	clients map[string]clientState
+	// clientsPolled is when the client list was last read; clientsMissed is
+	// that a later try failed. Only the clients loop uses them.
+	clientsPolled time.Time
+	clientsMissed bool
 	// deviceIDToMAC resolves the uplink UUIDs clients report, refreshed
 	// by the static loop alongside the device details.
 	deviceIDToMAC map[string]model.MAC
@@ -207,12 +216,20 @@ type Coordinator struct {
 	// run, which the one-time re-point of 1.x discovery configs renders an
 	// SSID switch from (repoint.go) and a command's id is looked up in.
 	wlanByID map[string]model.WLAN
-	// windowMu serialises the snapshot windows over the discovery
-	// prefix. The orphan reconcile and the 1.x re-point both open one,
+	// wlanMissing counts, per SSID in wlanByID, the static polls in a row
+	// that did not list it; see [Coordinator.goneWLANsLocked].
+	wlanMissing map[string]absence
+	// wlanConfigs is the discovery config announced per SSID id.
+	wlanConfigs map[string]string
+	// idAsked is the console's id of a device for which the details were
+	// asked for early, see [Coordinator.refreshDevices].
+	idAsked map[model.MAC]string
+	// window serialises the snapshot windows over the discovery
+	// prefix: who sends may open one. The orphan reconcile and the 1.x re-point both open one,
 	// and two concurrent windows on the same filter would share one
 	// broker-side subscription: the first UNSUBSCRIBE would end the
 	// second window early.
-	windowMu sync.Mutex
+	window chan struct{}
 
 	// hass builds discovery payloads; nil when HASS_ENABLE is false.
 	hass *hass.Discovery
@@ -220,12 +237,25 @@ type Coordinator struct {
 	// read loop to the goroutine that re-announces discovery. Buffered
 	// with room for one: several births in a row need one re-announce.
 	rediscover chan struct{}
+	// owing wakes [Coordinator.keepConfigs]; infoOwed is that the broker did
+	// not take `<name>/info`.
+	owing    chan struct{}
+	infoOwed atomic.Bool
+	// connects wakes who waits for the broker; linkDown is that it is known
+	// to be away.
+	connects beat
+	linkDown atomic.Bool
 	// healthAnnounced records that the site-health entities have been
 	// announced at least once in this process, which is the orphan
 	// sweep's ClassSite readiness signal. It only ever moves forward —
 	// the announce latch that a reconnect re-opens is
 	// [Coordinator.healthDiscovered].
 	healthAnnounced atomic.Bool
+	// healthRead is when the site health was last read, or the first try;
+	// healthCleared that its items were taken back. Only the health loop uses
+	// them.
+	healthRead    time.Time
+	healthCleared bool
 
 	// readyDevices, readyStatic and readyClients record that a loop has
 	// completed one cycle that actually produced data. The orphan
@@ -283,6 +313,8 @@ type Coordinator struct {
 	// router subscribes the command tree and the maintenance commands.
 	// Nil until Run wires it.
 	router *hapub.CommandRouter
+	// routed is that the router's subscriptions stand.
+	routed bool
 	// instance publishes `<name>/info` and serves the maintenance topics
 	// (mqtt-smarthome 2.0 §6 and §7).
 	instance *hapub.Instance
@@ -314,6 +346,8 @@ type Coordinator struct {
 
 	// diag is the coordinator's part of the diagnostic reports (diag.go).
 	diag diagState
+	// reporting counts the command reports still open.
+	reporting sync.WaitGroup
 
 	// deviceReports runs `maintenance/set/report`; nil without Reports.
 	deviceReports *bridgeui.DeviceReports
@@ -351,14 +385,21 @@ func New(d Deps) *Coordinator {
 		details:           make(map[model.MAC]model.Device),
 		seen:              make(map[model.MAC]bool),
 		missing:           make(map[model.MAC]absence),
+		left:              make(map[model.MAC]absence),
+		offlineDue:        make(map[model.MAC]bool),
 		announced:         make(map[model.MAC][]string),
 		announcedClients:  make(map[string][]string),
 		clients:           make(map[string]clientState),
 		deviceIDToMAC:     make(map[string]model.MAC),
 		wlanIDs:           make(map[string]bool),
 		wlanByID:          make(map[string]model.WLAN),
+		wlanMissing:       make(map[string]absence),
+		wlanConfigs:       make(map[string]string),
+		idAsked:           make(map[model.MAC]string),
 		rediscover:        make(chan struct{}, 1),
+		owing:             make(chan struct{}, 1),
 		commands:          make(chan command, commandQueueSize),
+		window:            make(chan struct{}, 1),
 		nudgeDevices:      make(chan struct{}, 1),
 		nudgeClients:      make(chan struct{}, 1),
 		nudgeStatic:       make(chan struct{}, 1),
@@ -368,6 +409,7 @@ func New(d Deps) *Coordinator {
 		liveCaps:          make(map[unifi.Capability]bool),
 		diag:              newDiagState(d.Reports, append(slices.Clone(d.Identifiers), diag.SiteIdentifiers(d.Site.ID, d.Site.Name, d.Site.Internal)...)),
 	}
+	c.pub.owed = func() { c.nudge(c.owing) }
 	if d.Cfg.HASSEnable {
 		c.hass = hass.New(c.DiscoveryConfig(d.Cfg.HASSBaseTopic, d.Cfg.Language))
 	}
@@ -479,8 +521,11 @@ func (c *Coordinator) AvailabilityTopic() string { return c.topics.connected() }
 // status item (mqtt-smarthome 2.0 §3.1, §3.2 and §6): a reconnect may
 // have landed on a broker that lost its retained store, or on a
 // different broker entirely, and a value that has not changed since
-// would otherwise never reach it.
+// would otherwise never reach it. What the broker does not take here is
+// made up for: the level by the next device poll, the rest by
+// [Coordinator.keepConfigs].
 func (c *Coordinator) OnConnect(ctx context.Context) {
+	c.linkDown.Store(false)
 	c.resetPlanes()
 	if c.store != nil {
 		c.store.SetMQTTConnected(true)
@@ -490,12 +535,31 @@ func (c *Coordinator) OnConnect(ctx context.Context) {
 	}
 	if err := c.instance.AnnounceInfo(ctx); err != nil {
 		c.log.Warn("coordinator.info_publish_failed", slog.String("err", err.Error()))
+		c.infoOwed.Store(true)
 	}
 	if n, err := c.pub.republish(ctx); err != nil {
 		c.log.Warn("coordinator.status_republish_failed",
 			slog.Int("sent", n), slog.String("err", err.Error()))
 	}
 	c.rediscoverOnReconnect()
+	c.nudge(c.owing)
+	c.connects.strike()
+}
+
+// AnnounceWaiting is OnConnect for a coordinator that does not know its
+// console yet: the broker is there, `<name>/connected` is 1, and nothing else
+// can be said. After an error it may be called again.
+func (c *Coordinator) AnnounceWaiting(ctx context.Context) error {
+	c.linkDown.Store(false)
+	c.resetPlanes()
+	if c.store != nil {
+		c.store.SetMQTTConnected(true)
+	}
+	err := c.announceConnected(ctx)
+	if err != nil {
+		c.log.Warn("coordinator.availability_publish_failed", slog.String("err", err.Error()))
+	}
+	return err
 }
 
 // announceConnected publishes the current `<name>/connected` level on a
@@ -521,24 +585,23 @@ func (c *Coordinator) announceConnected(ctx context.Context) error {
 //
 // The upstream is the console's device list, the one read this daemon
 // cannot do without and makes every minute; [Coordinator.refreshDevices]
-// reports each outcome. A repeat of the current level publishes
-// nothing.
+// reports each outcome. The runtime sends a repeat of the current level
+// only when the broker did not take it before.
 func (c *Coordinator) setUpstream(ctx context.Context, up bool) {
 	level := discovery.ConnectedBroker
 	if up {
 		level = discovery.ConnectedOperational
 	}
-	if int(c.upstream.Swap(int32(level))) == level {
-		return
-	}
-	if !up {
-		c.log.Warn("coordinator.console_unreachable",
-			slog.String("effect", "connected 1: entities unavailable until the console answers again"))
-	} else {
-		c.log.Info("coordinator.console_reachable")
+	if int(c.upstream.Swap(int32(level))) != level {
+		if !up {
+			c.log.Warn("coordinator.console_unreachable",
+				slog.String("effect", "connected 1: entities unavailable until the console answers again"))
+		} else {
+			c.log.Info("coordinator.console_reachable")
+		}
 	}
 	if _, err := c.ha().SetConnected(ctx, level); err != nil {
-		c.log.Warn("coordinator.availability_publish_failed", slog.String("err", err.Error()))
+		c.log.Log(ctx, c.publishLevel(), "coordinator.availability_publish_failed", slog.String("err", err.Error()))
 	}
 }
 
@@ -576,12 +639,9 @@ func (c *Coordinator) resetPlanes() {
 // Opening the dedup gate is only half of a reconnect, and the half that
 // does nothing on its own. A broker that came back without its retained
 // store — a restart without persistence, a failover to a fresh node —
-// holds no discovery configs, and this daemon announces two of its
-// four classes *once*: client configs on a client's first sighting and
-// the site-health configs on the classic layer's first answer, neither
-// of which happens again while the daemon runs. Those entities would
-// never come back. The device and SSID configs would, but only on the
-// static loop's own hour-long cadence, which is why this also nudges it.
+// holds no discovery configs. [Coordinator.keepConfigs] sends the ones this
+// process knows; the latches and the static loop bring those that changed
+// or came up meanwhile.
 func (c *Coordinator) rediscoverOnReconnect() {
 	c.healthDiscovered.Store(false)
 	c.mu.Lock()
@@ -630,10 +690,21 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	}
 
 	// Subscribing before the loops start means a Home Assistant that
-	// restarts during the first poll is still caught.
-	if err := c.watchHomeAssistant(ctx, c.sub); err != nil {
-		c.log.Warn("coordinator.hass_status_subscribe_failed", slog.String("err", err.Error()))
+	// restarts during the first poll is still caught. The maintenance
+	// commands ride the same router as the controls, so it is subscribed
+	// whether or not CONTROLS.ENABLE is on.
+	birth := c.watchHomeAssistant(ctx, c.sub)
+	if birth != nil {
+		c.log.Log(ctx, c.publishLevel(), "coordinator.hass_status_subscribe_failed",
+			slog.String("err", birth.Error()), slog.String("note", "tried again"))
 	}
+	commands := c.subscribeCommands(ctx)
+	if commands != nil {
+		c.log.Log(ctx, c.publishLevel(), "coordinator.command_subscribe_failed",
+			slog.String("err", commands.Error()), slog.String("note", "tried again"))
+	}
+	defer c.finishReports()
+	defer c.stopCommands() //nolint:contextcheck // ctx has ended by then
 
 	g, gctx := errgroup.WithContext(ctx)
 	c.runCtx.Store(gctx)
@@ -641,10 +712,21 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	g.Go(func() error { return c.rediscoverLoop(gctx) })
 	g.Go(func() error { return c.reconcileOrphans(gctx) })
 	g.Go(func() error { return c.migrateOldLayout(gctx) })
-	// The maintenance commands ride the same router as the controls, so
-	// it is subscribed whether or not CONTROLS.ENABLE is on.
-	if err := c.subscribeCommands(ctx); err != nil {
-		c.log.Warn("coordinator.command_subscribe_failed", slog.String("err", err.Error()))
+	g.Go(func() error { return c.keepConfigs(gctx) })
+	g.Go(func() error { return c.takeOver(gctx) })
+	if birth != nil || commands != nil {
+		g.Go(func() error {
+			return c.until(gctx, repairMax, func() bool {
+				if birth != nil {
+					birth = c.watchHomeAssistant(gctx, c.sub)
+				}
+				if commands != nil {
+					// On Run's own context, which is the router's life.
+					commands = c.subscribeCommands(ctx)
+				}
+				return birth == nil && commands == nil
+			})
+		})
 	}
 	if c.cfg.Controls.Enable {
 		g.Go(func() error { return c.commandLoop(gctx) })
@@ -759,8 +841,9 @@ func (c *Coordinator) loop(ctx context.Context, name string, every time.Duration
 // a firmware update must not take the daemon with it. A refused key or
 // permission continues too, because ending would end every other loop
 // and the web UI that explains the refusal with it, but it is asked again
-// less and less often: see [refusalTicks]. A nudge does not wait for
-// that; somebody just did something.
+// less and less often: see [refusalTicks]. Any other failure is tried again
+// sooner than a long interval has it, see [retryPause]. A nudge does not wait
+// for either; somebody just did something.
 func (c *Coordinator) loopWithNudge(
 	ctx context.Context,
 	name string,
@@ -768,8 +851,10 @@ func (c *Coordinator) loopWithNudge(
 	nudge <-chan struct{},
 	fn func(context.Context) error,
 ) error {
-	refusals, skip := 0, 0
+	refusals, failures := 0, 0
+	wait := every
 	run := func() error {
+		wait = every
 		done := c.pollAttempt(name)
 		err := fn(ctx)
 		c.syncCapabilities()
@@ -780,9 +865,10 @@ func (c *Coordinator) loopWithNudge(
 			return ctx.Err()
 		}
 		if !refused(err) {
-			refusals, skip = 0, 0
+			refusals = 0
 		}
 		if err == nil {
+			failures = 0
 			if c.store != nil {
 				c.store.PollSucceeded(name, time.Now())
 			}
@@ -791,11 +877,13 @@ func (c *Coordinator) loopWithNudge(
 		if refused(err) {
 			refusals++
 			ticks := refusalTicks(refusals, every)
-			skip = ticks - 1
+			wait = time.Duration(ticks) * every
 			c.log.Error("coordinator.loop_refused",
 				slog.String("loop", name), slog.String("err", err.Error()),
-				slog.Duration("retry_in", time.Duration(ticks)*every))
+				slog.Duration("retry_in", wait))
 		} else {
+			failures++
+			wait = retryPause(failures, every)
 			c.log.Warn("coordinator.loop_error",
 				slog.String("loop", name), slog.String("err", err.Error()))
 		}
@@ -810,28 +898,38 @@ func (c *Coordinator) loopWithNudge(
 		return err
 	}
 
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
-			if skip > 0 {
-				skip--
-				continue
-			}
-			if err := run(); err != nil {
-				return err
-			}
+		case <-timer.C:
 		case <-nudge:
 			// A command just changed something; re-read it now rather
 			// than at the next tick.
-			if err := run(); err != nil {
-				return err
-			}
 		}
+		if err := run(); err != nil {
+			return err
+		}
+		timer.Reset(wait)
 	}
+}
+
+// firstRetry is the pause after the first failed run of a loop.
+const firstRetry = time.Minute
+
+// retryPause is how long a loop waits after the given number of failures in
+// a row: a minute, two, four, up to its interval. A shorter interval stays.
+func retryPause(failures int, every time.Duration) time.Duration {
+	pause := firstRetry
+	for range failures - 1 {
+		if pause >= every {
+			break
+		}
+		pause *= 2
+	}
+	return min(pause, every)
 }
 
 // refused reports whether the console rejected the credentials, or the
@@ -883,6 +981,7 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 	}
 
 	c.mu.Lock()
+	incomplete := keepSubnets(networks, c.networks)
 	details := make(map[model.MAC]model.Device, len(devices))
 	for i := range devices {
 		d := &devices[i]
@@ -920,7 +1019,9 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 		c.wlanIDs[wlans[i].ID] = true
 		c.wlanByID[wlans[i].ID] = wlans[i]
 	}
+	goneWLANs := c.goneWLANsLocked(wlans)
 	c.mu.Unlock()
+	c.removeWLANs(ctx, goneWLANs)
 
 	// Discovery is announced from here rather than the fast loop because
 	// ports and radios decide how many entities a device has, and those
@@ -930,13 +1031,13 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 			continue
 		}
 		if err := c.publishDiscovery(ctx, &devices[i]); err != nil {
-			c.log.Warn("coordinator.discovery_publish_failed",
+			c.log.Log(ctx, c.publishLevel(), "coordinator.discovery_publish_failed",
 				slog.String("device", devices[i].Name), slog.String("err", err.Error()))
 		}
 		// The locate LED reads back from the same response, and this is
 		// the only loop that has it.
 		if err := c.publishLocate(ctx, &devices[i]); err != nil {
-			c.log.Warn("coordinator.locate_publish_failed",
+			c.log.Log(ctx, c.publishLevel(), "coordinator.locate_publish_failed",
 				slog.String("device", devices[i].Name), slog.String("err", err.Error()))
 		}
 	}
@@ -946,12 +1047,93 @@ func (c *Coordinator) refreshStatic(ctx context.Context) error {
 		c.store.SetWLANs(wlans)
 	}
 	if err := c.publishWLANs(ctx, wlans); err != nil {
-		return err
+		if !linkDown(err) {
+			return err
+		}
+		// The next connection brings all of it, and another static poll.
+		c.log.Debug("coordinator.wlan_publish_failed", slog.String("err", err.Error()))
 	}
 	// The WLAN catalogue is authoritative once this returns, so the
 	// reconcile may sweep SSID switches from here on.
 	c.readyStatic.Store(true)
+	if incomplete != "" {
+		// Its clients have no VLAN until it is read, so not in an hour.
+		return fmt.Errorf("network %s: %w", incomplete, errNetworkDetails)
+	}
 	return nil
+}
+
+var errNetworkDetails = errors.New("its details could not be read")
+
+// keepSubnets gives each network whose details could not be read the subnets
+// it had before: unknown is not gone, and clients are told apart by them. It
+// returns the name of one that never had any.
+func keepSubnets(networks, before []model.Network) (incomplete string) {
+	for i := range networks {
+		n := &networks[i]
+		if !n.DetailsMissing {
+			continue
+		}
+		last := slices.IndexFunc(before, func(b model.Network) bool { return b.ID == n.ID && !b.DetailsMissing })
+		if last < 0 {
+			incomplete = n.Name
+			continue
+		}
+		*n = before[last]
+	}
+	return incomplete
+}
+
+// goneWLANsLocked returns the SSIDs that are gone, by the rule for devices
+// at [goneAfterPolls] with REFRESH_STATIC, and takes them out of the
+// catalogue a command looks in. An empty list never counts. The caller holds
+// mu.
+func (c *Coordinator) goneWLANsLocked(listed []model.WLAN) []string {
+	if len(listed) == 0 {
+		return nil
+	}
+	now := time.Now()
+	var gone []string
+	for id := range c.wlanByID {
+		if slices.ContainsFunc(listed, func(w model.WLAN) bool { return w.ID == id }) {
+			delete(c.wlanMissing, id)
+			continue
+		}
+		m := c.wlanMissing[id]
+		if m.polls == 0 {
+			m.since = now
+		}
+		m.polls++
+		c.wlanMissing[id] = m
+		if m.polls >= goneAfterPolls && now.Sub(m.since) >= goneAfterIntervals*c.cfg.RefreshStaticDuration() {
+			gone = append(gone, id)
+		}
+	}
+	for _, id := range gone {
+		delete(c.wlanByID, id)
+		delete(c.wlanMissing, id)
+	}
+	slices.Sort(gone)
+	return gone
+}
+
+// removeWLANs takes the switch and the items of SSIDs that are gone.
+func (c *Coordinator) removeWLANs(ctx context.Context, gone []string) {
+	for _, id := range gone {
+		c.log.Info("coordinator.wlan_gone", slog.String("id", id))
+		c.mu.Lock()
+		topic := c.wlanConfigs[id]
+		delete(c.wlanConfigs, id)
+		c.mu.Unlock()
+		var err error
+		if topic != "" {
+			err = c.clearConfig(ctx, topic)
+		}
+		if err = errors.Join(err, c.pub.retract(ctx, c.topics.wlanPrefix(id))); err != nil {
+			c.log.Log(ctx, c.publishLevel(), "coordinator.wlan_clear_failed",
+				slog.String("id", id), slog.String("err", err.Error()), slog.String("note", "made up for"))
+		}
+	}
 }
 
 // refreshDevices polls the device list and publishes the values it
@@ -985,6 +1167,11 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 		// The list has no uplink, ports or radios; the static loop's
 		// snapshot does.
 		if det, ok := details[d.MAC]; ok {
+			if det.ID != d.ID && c.idAsked[d.MAC] != d.ID {
+				// Adopted again: commands need the id it has now.
+				c.idAsked[d.MAC] = d.ID
+				c.nudge(c.nudgeStatic)
+			}
 			d.UplinkMAC = det.UplinkMAC
 			d.UplinkID = det.UplinkID
 			d.Ports = det.Ports
@@ -996,7 +1183,7 @@ func (c *Coordinator) refreshDevices(ctx context.Context) error {
 
 		if err := c.publishDevice(ctx, d); err != nil {
 			// One unpublishable device must not stop the rest.
-			c.log.Warn("coordinator.device_publish_failed",
+			c.log.Log(ctx, c.publishLevel(), "coordinator.device_publish_failed",
 				slog.String("device", d.Name), slog.String("err", err.Error()))
 		}
 	}
@@ -1041,8 +1228,10 @@ type absence struct {
 // often a permission problem than an empty site, and reading it as truth
 // would delete every device entity with its history.
 //
-// The retained state topics are left in place; [Coordinator.forgetDiscovery]
-// clears the config topics that created the entities.
+// The retained state topics are left in place, with `online` false;
+// [Coordinator.forgetDiscovery] clears the config topics that created the
+// entities. A device that went while the bridge was stopped gets the same
+// `online` and keeps its entities: nobody knows whose their configs are.
 func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bool) {
 	c.mu.Lock()
 	wasEmpty := c.listEmpty
@@ -1076,9 +1265,22 @@ func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bo
 			gone = append(gone, mac)
 		}
 	}
+	for mac := range c.left {
+		m := c.left[mac]
+		if m.polls == 0 {
+			m.since = now
+		}
+		m.polls++
+		c.left[mac] = m
+		if m.polls >= goneAfterPolls && now.Sub(m.since) >= goneAfterIntervals*c.cfg.RefreshDevicesDuration() {
+			delete(c.left, mac)
+			c.offlineDue[mac] = true
+		}
+	}
 	for _, mac := range gone {
 		delete(c.seen, mac)
 		delete(c.missing, mac)
+		c.offlineDue[mac] = true
 	}
 	unannounced := false
 	for mac := range present {
@@ -1086,6 +1288,8 @@ func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bo
 			unannounced = true
 		}
 		c.seen[mac] = true
+		delete(c.left, mac)
+		delete(c.offlineDue, mac)
 	}
 	c.mu.Unlock()
 
@@ -1105,6 +1309,27 @@ func (c *Coordinator) sweepDevices(ctx context.Context, present map[model.MAC]bo
 		c.forgetDiscovery(ctx, mac)
 		c.mu.Lock()
 		delete(c.details, mac)
+		c.mu.Unlock()
+	}
+	c.sayOffline(ctx)
+}
+
+// sayOffline publishes `online` false for the devices that are gone, until
+// the broker has taken it.
+func (c *Coordinator) sayOffline(ctx context.Context) {
+	c.mu.RLock()
+	due := slices.Sorted(maps.Keys(c.offlineDue))
+	c.mu.RUnlock()
+	for _, mac := range due {
+		if err := c.pub.publish(ctx, c.topics.device(mac, keyOnline), false); err != nil {
+			c.log.Log(ctx, c.publishLevel(), "coordinator.device_publish_failed",
+				slog.String("device", mac.Colon()), slog.String("err", err.Error()), slog.String("note", "sent again"))
+			return
+		}
+		// One that returns publishes everything again.
+		c.pub.forget(c.topics.devicePrefix(mac))
+		c.mu.Lock()
+		delete(c.offlineDue, mac)
 		c.mu.Unlock()
 	}
 }
@@ -1144,7 +1369,7 @@ func (c *Coordinator) refreshDeviceStats(ctx context.Context) error {
 				c.store.SetDeviceStats(d.MAC, stats, time.Now())
 			}
 			if err := c.publishDeviceStats(gctx, d.MAC, &stats); err != nil {
-				c.log.Warn("coordinator.device_stats_publish_failed",
+				c.log.Log(gctx, c.publishLevel(), "coordinator.device_stats_publish_failed",
 					slog.String("device", d.Name), slog.String("err", err.Error()))
 			}
 			return nil

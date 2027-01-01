@@ -46,6 +46,16 @@ type clientState struct {
 	// (not verified against a console). It keeps the client known, which
 	// unblocking it needs.
 	blocked bool
+	// adopted is set while only the broker knows the client: the run before
+	// left it at home, and no poll of this one has listed it yet
+	// ([Coordinator.adoptClients]).
+	adopted bool
+	// unwatched is the part of the time since lastSeen in which the console
+	// did not answer. It is no absence.
+	unwatched time.Duration
+	// unsent is set from the moment the client is away until the broker has
+	// taken that.
+	unsent bool
 	// retiring is set while the removal of the client is not through: the
 	// broker did not take all of it. Every poll tries again until the
 	// client is gone or listed again.
@@ -61,15 +71,19 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 
 	clients, err := c.src.Clients(ctx, c.site.ID)
 	if err != nil {
+		c.clientsMissed = true
 		return err
 	}
+	now := time.Now()
+	c.watchAgain(now)
+	c.keepDetails(clients)
 
 	c.mu.RLock()
 	networks := c.networks
 	byID := c.deviceIDToMAC
 	known := make(map[string]bool, len(c.clients))
 	for key := range c.clients {
-		known[key] = true
+		known[key] = !c.clients[key].adopted
 	}
 	c.mu.RUnlock()
 
@@ -85,7 +99,6 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 	kept := c.makeRoom(ctx, filter, filter.Apply(clients, known))
 	c.noteClients(clients, len(kept))
 
-	now := time.Now()
 	present := make(map[string]bool, len(kept))
 	for i := range kept {
 		present[kept[i].Key()] = true
@@ -93,19 +106,86 @@ func (c *Coordinator) refreshClients(ctx context.Context) error {
 
 	for i := range kept {
 		if err := c.trackPresent(ctx, &kept[i], now); err != nil {
-			c.log.Warn("coordinator.client_publish_failed",
+			c.log.Log(ctx, c.publishLevel(), "coordinator.client_publish_failed",
 				slog.String("client", kept[i].Name), slog.String("err", err.Error()))
 		}
 	}
 	c.expireAbsent(ctx, present, now)
-	if c.store != nil {
-		c.store.DropClients(present)
-	}
+	c.showClients(present)
 	// Unlike devices, an empty result is a legitimate steady state here:
 	// filters exist precisely to narrow the list, sometimes to nothing.
 	// The poll succeeded, so the announced set is complete either way.
 	c.readyClients.Store(true)
 	return nil
+}
+
+// watchAgain keeps the time in which the client list could not be read out
+// of the grace time: a phone whose access point is still starting after an
+// update of the console has not left the house.
+func (c *Coordinator) watchAgain(now time.Time) {
+	last := c.clientsPolled
+	c.clientsPolled = now
+	if !c.clientsMissed {
+		return
+	}
+	c.clientsMissed = false
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for key := range c.clients {
+		st := c.clients[key]
+		from := last
+		if st.lastSeen.After(from) {
+			from = st.lastSeen
+		}
+		st.unwatched += now.Sub(from)
+		c.clients[key] = st
+	}
+}
+
+// keepDetails gives known clients the SSID and the network last seen while
+// the classic layer, which reports them, does not answer: without them a
+// filter would show everybody it lets through as away.
+func (c *Coordinator) keepDetails(clients []model.Client) {
+	if !c.cfg.ClassicEnable || c.caps.Has(unifi.CapClientDetails) {
+		return
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for i := range clients {
+		cl := &clients[i]
+		st, known := c.clients[cl.Key()]
+		if !known {
+			continue
+		}
+		if cl.SSID == "" {
+			cl.SSID = st.client.SSID
+		}
+		if cl.Network == "" && cl.VLAN == 0 {
+			cl.Network, cl.VLAN = st.client.Network, st.client.VLAN
+		}
+	}
+}
+
+// showClients gives the page who is away, with the time it was last seen,
+// and takes those from it that the bridge no longer knows.
+func (c *Coordinator) showClients(present map[string]bool) {
+	if c.store == nil {
+		return
+	}
+	c.mu.RLock()
+	shown := make(map[string]bool, len(c.clients))
+	for key := range c.clients {
+		st := c.clients[key]
+		if st.adopted {
+			continue
+		}
+		shown[key] = true
+		if !present[key] {
+			c.store.SetClient(st.client, st.home, st.lastSeen)
+		}
+	}
+	c.mu.RUnlock()
+	c.store.DropClients(shown)
 }
 
 // makeRoom holds the number of known clients at
@@ -121,10 +201,15 @@ func (c *Coordinator) makeRoom(ctx context.Context, filter *clientFilter, kept [
 
 	limit := c.cfg.Clients.KnownLimit()
 	c.mu.RLock()
-	total := len(c.clients)
+	total := 0
+	for key := range c.clients {
+		if !c.clients[key].adopted {
+			total++
+		}
+	}
 	isNew := make(map[string]bool)
 	for i := range kept {
-		if _, known := c.clients[kept[i].Key()]; !known {
+		if st, known := c.clients[kept[i].Key()]; !known || st.adopted {
 			isNew[kept[i].Key()] = true
 		}
 	}
@@ -185,7 +270,7 @@ func (c *Coordinator) retireOldest(ctx context.Context, filter *clientFilter) bo
 	c.mu.RLock()
 	for key := range c.clients {
 		st := c.clients[key]
-		if st.home || st.blocked || st.client.Blocked || filter.configured(&st.client) {
+		if st.home || st.adopted || st.blocked || st.client.Blocked || filter.configured(&st.client) {
 			continue
 		}
 		if oldest == "" || st.lastSeen.Before(c.clients[oldest].lastSeen) ||
@@ -215,7 +300,7 @@ func (c *Coordinator) retire(ctx context.Context, key string) bool {
 		err = c.pub.retract(ctx, c.topics.clientPrefix(key))
 	}
 	if err != nil {
-		c.log.Warn("coordinator.client_retire_failed",
+		c.log.Log(ctx, c.publishLevel(), "coordinator.client_retire_failed",
 			slog.String("client", key), slog.String("err", err.Error()))
 		return false
 	}
@@ -248,9 +333,13 @@ func (c *Coordinator) trackPresent(ctx context.Context, cl *model.Client, now ti
 	st := c.clients[key]
 	st.lastSeen = now
 	st.home = true
-	st.retiring = false
+	st.retiring, st.adopted, st.unsent = false, false, false
+	st.unwatched = 0
 	st.client = *cl
 	c.clients[key] = st
+	if seg := sanitiseSegment(key); seg != key && c.clients[seg].adopted {
+		delete(c.clients, seg) // taken over under the spelling of its topic
+	}
 	// Keyed on its own latch rather than on "have we seen this client
 	// before", because the two answer different questions: presence
 	// state survives a broker reconnect, an announcement to a broker
@@ -281,41 +370,65 @@ func (c *Coordinator) expireAbsent(ctx context.Context, present map[string]bool,
 
 	c.mu.Lock()
 	type expiry struct {
-		key    string
-		client model.Client
+		key     string
+		client  model.Client
+		adopted bool
 	}
 	var expired []expiry
 	for key := range c.clients {
 		st := c.clients[key]
-		if present[key] || !st.home {
+		if present[key] {
 			continue
 		}
-		if now.Sub(st.lastSeen) < timeout {
-			continue
+		if st.home && now.Sub(st.lastSeen)-st.unwatched >= timeout {
+			st.home, st.unsent = false, true
+			c.clients[key] = st
+			c.log.Debug("coordinator.client_away",
+				slog.String("client", st.client.Name),
+				slog.Duration("absent_for", timeout))
 		}
-		st.home = false
-		c.clients[key] = st
-		expired = append(expired, expiry{key: key, client: st.client})
+		if st.unsent {
+			expired = append(expired, expiry{key: key, client: st.client, adopted: st.adopted})
+		}
 	}
 	c.mu.Unlock()
 
 	for i := range expired {
 		e := &expired[i]
-		c.log.Debug("coordinator.client_away",
-			slog.String("client", e.client.Name),
-			slog.Duration("absent_for", timeout))
-		if c.store != nil {
-			c.store.SetClient(e.client, false, now)
+		err := c.publishPresence(ctx, &e.client, false)
+		if err == nil && !e.adopted {
+			err = c.publishDetails(ctx, &e.client, false)
 		}
-		if err := c.publishClient(ctx, &e.client, false); err != nil {
-			c.log.Warn("coordinator.client_publish_failed",
-				slog.String("client", e.client.Name), slog.String("err", err.Error()))
+		if err != nil {
+			c.log.Log(ctx, c.publishLevel(), "coordinator.client_publish_failed",
+				slog.String("client", e.client.Name), slog.String("err", err.Error()),
+				slog.String("note", "sent again"))
+			continue
 		}
+		c.mu.Lock()
+		if e.adopted {
+			// Said what only this run could say. Its attributes stay as they
+			// were, and it is a new client when it comes back.
+			delete(c.clients, e.key)
+		} else {
+			st := c.clients[e.key]
+			st.unsent = false
+			c.clients[e.key] = st
+		}
+		c.mu.Unlock()
 	}
 }
 
 // publishClient writes one client's presence and metadata.
 func (c *Coordinator) publishClient(ctx context.Context, cl *model.Client, home bool) error {
+	if err := c.publishPresence(ctx, cl, home); err != nil {
+		return err
+	}
+	return c.publishDetails(ctx, cl, home)
+}
+
+// publishPresence writes what depends on the client being there.
+func (c *Coordinator) publishPresence(ctx context.Context, cl *model.Client, home bool) error {
 	key := cl.Key()
 
 	state := payloadNotHome
@@ -344,14 +457,6 @@ func (c *Coordinator) publishClient(ctx context.Context, cl *model.Client, home 
 		return err
 	}
 
-	// The flag comes with the classic client list. While that read fails
-	// the last known state stays: `false` would be made up.
-	if c.controlOptions().ClientBlock && c.caps.Has(unifi.CapClientDetails) {
-		if err := c.pub.publish(ctx, c.topics.client(key, keyClientBlocked), cl.Blocked); err != nil {
-			return err
-		}
-	}
-
 	// Asked for rather than available: a signal nobody measures any more
 	// is cleared.
 	if c.cfg.Clients.SignalSensor && c.cfg.ClassicEnable && cl.Type == model.ClientWireless {
@@ -359,11 +464,21 @@ func (c *Coordinator) publishClient(ctx context.Context, cl *model.Client, home 
 		if home && cl.SignalDBm != 0 {
 			signal = cl.SignalDBm
 		}
-		if err := c.pub.publish(ctx, c.topics.client(key, keyClientSignal), signal); err != nil {
+		return c.pub.publish(ctx, c.topics.client(key, keyClientSignal), signal)
+	}
+	return nil
+}
+
+// publishDetails writes what the console says about the client itself.
+func (c *Coordinator) publishDetails(ctx context.Context, cl *model.Client, home bool) error {
+	key := cl.Key()
+	// The flag comes with the classic client list. While that read fails
+	// the last known state stays: `false` would be made up.
+	if c.controlOptions().ClientBlock && c.caps.Has(unifi.CapClientDetails) {
+		if err := c.pub.publish(ctx, c.topics.client(key, keyClientBlocked), cl.Blocked); err != nil {
 			return err
 		}
 	}
-
 	return c.pub.publish(ctx, c.topics.client(key, keyAttributes), clientAttributes(cl, home))
 }
 
@@ -425,11 +540,7 @@ func (c *Coordinator) publishClientDiscovery(ctx context.Context, cl *model.Clie
 		return err
 	}
 	entries = append(entries, controls...)
-	for _, e := range entries {
-		if err := c.pub.publishConfig(ctx, e.ConfigTopic, e.Payload); err != nil {
-			return err
-		}
-	}
+	failed := c.pub.announce(ctx, entries)
 
 	c.mu.Lock()
 	topics := make([]string, 0, len(entries))
@@ -437,11 +548,11 @@ func (c *Coordinator) publishClientDiscovery(ctx context.Context, cl *model.Clie
 		topics = append(topics, e.ConfigTopic)
 	}
 	c.announcedClients[cl.Key()] = topics
-	if epoch == c.clientsEpoch {
+	if failed == nil && epoch == c.clientsEpoch {
 		c.clientsDiscovered[cl.Key()] = true
 	}
 	c.mu.Unlock()
-	return nil
+	return failed
 }
 
 // clientSignalEnabled reports whether the signal sensor should be

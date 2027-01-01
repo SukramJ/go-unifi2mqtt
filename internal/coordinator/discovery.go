@@ -5,6 +5,7 @@ package coordinator
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -44,11 +45,9 @@ func (c *Coordinator) publishDiscovery(ctx context.Context, dev *model.Device) e
 	}
 	entries = append(entries, controls...)
 
+	announced := c.pub.announce(ctx, entries)
 	topics := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if err := c.pub.publishConfig(ctx, e.ConfigTopic, e.Payload); err != nil {
-			return err
-		}
 		topics = append(topics, e.ConfigTopic)
 	}
 
@@ -60,7 +59,7 @@ func (c *Coordinator) publishDiscovery(ctx context.Context, dev *model.Device) e
 	c.announced[dev.MAC] = topics
 	c.mu.Unlock()
 
-	return c.removeStale(ctx, previous, topics)
+	return errors.Join(announced, c.removeStale(ctx, previous, topics))
 }
 
 // removeStale clears discovery configs that were announced before but
@@ -73,28 +72,23 @@ func (c *Coordinator) removeStale(ctx context.Context, previous, current []strin
 	for _, t := range current {
 		keep[t] = true
 	}
+	var stale []string
 	for _, t := range previous {
 		if keep[t] {
 			continue
 		}
 		c.log.Info("coordinator.discovery_removed", slog.String("topic", t))
-		if err := c.clearConfig(ctx, t); err != nil {
-			return err
-		}
+		stale = append(stale, t)
 	}
-	return nil
+	return c.pub.withdraw(ctx, stale)
 }
 
 // clearConfig removes an entity from Home Assistant by publishing an
 // empty retained payload to its config topic. An empty payload is how
 // MQTT deletes a retained message, and how Home Assistant is told the
-// entity is gone.
+// entity is gone. What the broker does not take stays owed.
 func (c *Coordinator) clearConfig(ctx context.Context, topic string) error {
-	if err := c.pub.publishConfig(ctx, topic, nil); err != nil {
-		return err
-	}
-	c.pub.forget(topic)
-	return nil
+	return c.pub.publishConfig(ctx, topic, nil)
 }
 
 // forgetDiscovery removes every entity a device announced. Called when
@@ -105,11 +99,10 @@ func (c *Coordinator) forgetDiscovery(ctx context.Context, mac model.MAC) {
 	delete(c.announced, mac)
 	c.mu.Unlock()
 
-	for _, t := range topics {
-		if err := c.clearConfig(ctx, t); err != nil {
-			c.log.Warn("coordinator.discovery_clear_failed",
-				slog.String("topic", t), slog.String("err", err.Error()))
-		}
+	if err := c.pub.withdraw(ctx, topics); err != nil {
+		c.log.Log(ctx, c.publishLevel(), "coordinator.discovery_clear_failed",
+			slog.String("mac", mac.Colon()), slog.String("err", err.Error()), slog.String("note", "made up for"))
+		return
 	}
 	if len(topics) > 0 {
 		c.log.Info("coordinator.discovery_cleared",
@@ -187,12 +180,14 @@ func (c *Coordinator) rediscoverLoop(ctx context.Context) error {
 }
 
 // reannounce sends every announced discovery config again, whoever
-// announced it: devices, clients, SSID switches and site health. The
-// last three are announced once, so nothing else would bring them back.
+// announced it: devices, clients, SSID switches and site health. What the
+// broker does not take stays owed.
 func (c *Coordinator) reannounce(ctx context.Context) {
-	sent, err := c.pub.resendConfigs(ctx)
+	c.pub.clear()
+	sent, err := c.pub.settleConfigs(ctx)
 	if err != nil {
-		c.log.Warn("coordinator.rediscover_failed",
+		c.nudge(c.owing) // an unsent config the pass did not reach
+		c.log.Log(ctx, c.publishLevel(), "coordinator.rediscover_failed",
 			slog.Int("sent", sent), slog.String("err", err.Error()))
 		return
 	}
@@ -262,10 +257,8 @@ func (c *Coordinator) publishHealthDiscovery(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, e := range entries {
-		if err := c.pub.publishConfig(ctx, e.ConfigTopic, e.Payload); err != nil {
-			return err
-		}
+	if err := c.pub.announce(ctx, entries); err != nil {
+		return err
 	}
 	c.healthDiscovered.Store(true)
 	// Only ever moves forward: this is the sweep's ClassSite readiness

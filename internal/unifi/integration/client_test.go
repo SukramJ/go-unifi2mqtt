@@ -939,6 +939,10 @@ func TestNetworkDetailFailureDegradesGracefully(t *testing.T) {
 	if len(iot.Subnets) != 0 {
 		t.Errorf("IoT has subnets %v, want none after the failed detail call", iot.Subnets)
 	}
+	// Unknown is not none: the coordinator keeps the last subnets then.
+	if !iot.DetailsMissing || byName["Default"].DetailsMissing {
+		t.Errorf("DetailsMissing: IoT %v, Default %v; want it for the failed one only", iot.DetailsMissing, byName["Default"].DetailsMissing)
+	}
 	// Its neighbours are unaffected.
 	if len(byName["Default"].Subnets) == 0 {
 		t.Error("Default lost its subnets because a different network failed")

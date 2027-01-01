@@ -102,10 +102,18 @@ func (c *Coordinator) reconcileOrphans(ctx context.Context) error {
 		return nil
 	}
 
-	retained, err := c.collectRetainedConfigs(ctx)
-	if err != nil {
-		c.log.Warn("coordinator.reconcile_failed", slog.String("err", err.Error()))
-		return nil
+	var retained map[string][]byte
+	level := slog.LevelWarn
+	if err := c.until(ctx, tidyMax, func() bool {
+		var err error
+		if retained, err = c.collectRetainedConfigs(ctx); err != nil && ctx.Err() == nil {
+			c.log.Log(ctx, min(level, c.publishLevel()), "coordinator.reconcile_failed",
+				slog.String("err", err.Error()), slog.String("note", "tried again"))
+			level = slog.LevelDebug
+		}
+		return err == nil
+	}); err != nil {
+		return err
 	}
 
 	orphans, unclaimed, unready := c.hass.OrphanConfigs(retained, c.pub.claims(), ready)
@@ -308,8 +316,12 @@ func (c *Coordinator) collectRetainedConfigs(ctx context.Context) (map[string][]
 		return nil, ErrNoPublisher
 	}
 	prefix := rt.Prefix()
-	c.windowMu.Lock()
-	defer c.windowMu.Unlock()
+	select {
+	case c.window <- struct{}{}:
+		defer func() { <-c.window }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 
 	var mu sync.Mutex
 	retained := make(map[string][]byte)

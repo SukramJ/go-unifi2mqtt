@@ -1,3 +1,55 @@
+# [Unreleased]
+
+## Changed
+
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3.
+
+## Fixed
+
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
+- **The bridge waits for the console at start**: a console that does not answer
+  yet, as after a power cut or its own update, is tried again after 1 s at
+  first and at most every minute later. The bridge used to end when the retries
+  of one request were used up, and the add-on could stay stopped. Refused
+  credentials, an unknown `SITE` and a CA file that cannot be used still end the
+  start. `--once` does not wait.
+- **The web page starts first**, before the console and the broker, and says which
+  of them is missing. Both are waited for beside each other. A taken web port no
+  longer ends the bridge: it logs the error and tries again.
+- **Presence after an outage.** A client that left while the bridge was stopped, or
+  while the broker was away, becomes `not_home`; it used to stay `home` until it was
+  seen again. The time in which the console did not answer no longer counts as
+  absence, and a client keeps its SSID and its network while the classic layer or a
+  detail request fails, so a filter does not show it as away.
+- **What the broker did not accept is sent again**: configs, removed entities,
+  subscriptions, `connected`, `info`. A device removed during an outage of the
+  broker used to keep its entities. A broker that lost its store now also gets the
+  entities of clients that are away.
+- A device that leaves the site gets `online` `false`, also when it went while the
+  bridge was stopped.
+- An SSID that was deleted loses its switch and topics after three polls and two
+  `REFRESH_STATIC`.
+- **Site health is cleared after ten minutes without an answer** of the classic
+  layer. The last values used to stand as live without end.
+- **A command is not sent twice** when the console does not answer in time, and one
+  that waited more than two minutes is dropped with a warning and a report
+  (`command-expired`).
+- Status topics of options that are switched off are cleared at the start.
+- A failed poll is repeated after a minute at first. The hourly poll of ports,
+  networks and SSIDs used to wait for its next turn.
+- A read that runs into a timeout is repeated, and a console that lists no site at
+  all is waited for at the start instead of being reported as a wrong `SITE`.
+- The page keeps clients that are away, with the time they were last seen.
+- The container image keeps the diagnostic reports in `/data`, a volume.
+- **Two consoles on one broker need two `MQTT_TOPIC`**, as documented. With one
+  name for both and the same site reference, each start now also shows the other's
+  devices as unreachable and its clients as away, or clears them.
+- The add-on stops with an error when the Supervisor does not answer at its start,
+  instead of going on with empty settings.
+
 # Version 3.8.0 (2026-12-30)
 
 ## Added

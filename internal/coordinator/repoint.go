@@ -248,6 +248,8 @@ func isBareMAC(s string) bool {
 type repointResult struct {
 	repointed, retracted int
 	ids                  ownedIDs
+	// complete is that the broker took every config.
+	complete bool
 }
 
 // repointLegacyConfigs settles every 1.x config of a class in classes
@@ -258,10 +260,9 @@ func (c *Coordinator) repointLegacyConfigs(
 	ctx context.Context,
 	retained, oldItems map[string][]byte,
 	classes map[hass.Class]bool,
+	settled ownedIDs,
 ) repointResult {
-	res := repointResult{ids: ownedIDs{
-		devices: map[string]bool{}, clients: map[string]bool{}, wlans: map[string]bool{},
-	}}
+	res := repointResult{ids: settled, complete: true}
 	if c.hass == nil {
 		return res
 	}
@@ -326,16 +327,20 @@ func (c *Coordinator) settle(
 		}
 		if payload, ok := byTopic[cfg.topic]; ok {
 			if err := c.pub.publishConfig(ctx, cfg.topic, payload); err != nil {
-				c.log.Warn("coordinator.migration_repoint_failed",
+				c.log.Log(ctx, c.publishLevel(), "coordinator.migration_repoint_failed",
 					slog.String("topic", cfg.topic), slog.String("err", err.Error()))
+				c.pub.disown(cfg.topic)
+				res.complete = false
 				continue
 			}
 			repointed++
 			continue
 		}
 		if err := c.clearConfig(ctx, cfg.topic); err != nil {
-			c.log.Warn("coordinator.migration_retract_failed",
+			c.log.Log(ctx, c.publishLevel(), "coordinator.migration_retract_failed",
 				slog.String("topic", cfg.topic), slog.String("err", err.Error()))
+			c.pub.disown(cfg.topic)
+			res.complete = false
 			continue
 		}
 		retracted = append(retracted, cfg.topic)
@@ -387,6 +392,7 @@ func (c *Coordinator) repointClient(
 	c.mu.RLock()
 	st, present := c.clients[key]
 	c.mu.RUnlock()
+	present = present && !st.adopted
 
 	cl, blocked := st.client, (*bool)(nil)
 	if !present {

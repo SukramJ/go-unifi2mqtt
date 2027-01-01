@@ -59,7 +59,8 @@ fill in `unifi_host` and `unifi_api_key`, start. Details in
 ### Docker
 
 ```sh
-docker run -d --name unifi2mqtt \
+docker run -d --restart unless-stopped --name unifi2mqtt \
+  -v unifi2mqtt-data:/data \
   -e UNIFI_HOST=192.168.1.1 \
   -e UNIFI_API_KEY=... \
   -e UNIFI_MQTT_SERVER=192.168.1.10 \
@@ -70,10 +71,15 @@ docker run -d --name unifi2mqtt \
 Or mount a directory that holds `unifi2mqtt/config.yaml`:
 
 ```sh
-docker run -d --name unifi2mqtt \
+docker run -d --restart unless-stopped --name unifi2mqtt \
+  -v unifi2mqtt-data:/data \
   -v "$PWD/my-config:/config:ro" \
   ghcr.io/sukramj/go-unifi2mqtt:latest
 ```
+
+The volume keeps the diagnostic reports when the container is made anew; the
+bridge writes nothing else. The restart policy starts the bridge again after a
+reboot, or after a start that refused the settings.
 
 ### Plain binary
 
@@ -193,7 +199,7 @@ unifi/set/<site>/wlan/<id>/enabled                    ← true | false
 
 A command has to name an object the bridge has published since its start: a
 device of the site, a PoE port of it, an SSID the console has listed, or a
-client that passed the filters. Anything else is refused. So blocking and
+client that passed the filters or that the run before left at home. Anything else is refused. So blocking and
 authorizing a client need `CLIENTS.ENABLE`; without it no client is published,
 and there is no switch or button for one either.
 
@@ -218,10 +224,59 @@ function names (`connected`, `status`, `set`, `get`, `info`, `meta`,
 `MQTT_TOPIC` is the only thing that keeps two instances apart on one
 broker, and nothing checks it. Two consoles — or two sites of one
 console — bridged to the same broker need two different names, or they
-overwrite each other's `connected`, `info` and status items. The
-default `unifi` is also the default instance name of hobbyquaker's
+overwrite each other's `connected`, `info` and status items. With two consoles
+whose sites have the same reference (`default`, for example), each start also
+shows the other's devices as unreachable and its clients as away, or clears
+them. The default `unifi` is also the default instance name of hobbyquaker's
 Node.js adapter [unifi2mqtt](https://github.com/hobbyquaker/unifi2mqtt);
 running both on one broker needs one of them renamed.
+
+### After an outage
+
+The page, the broker connection and the console connection start side by side and
+wait for each other. The page says which one is missing, and `/api/health` stays
+at `200` meanwhile, because a restart would bring neither back. Only refused
+credentials, an unknown `SITE` and settings that cannot be used end the start. A
+taken web port costs the page alone: the bridge logs it and tries again.
+
+- What the broker did not take, a config, a removal or a subscription, is sent
+  again, at the latest with the next connection.
+- **Presence.** A client that left while the bridge was stopped becomes `not_home`
+  `AWAY_TIMEOUT` after the bridge is back; one that left while only the broker was
+  away, as soon as the broker is back and that time has passed. The time in
+  which the console did not answer does not count.
+- **Commands** wait behind one that the console holds up, for two minutes at
+  most. An older one is dropped with a warning and a report.
+- **Site health** comes from the classic layer. Without an answer for ten minutes
+  its values are cleared, and Home Assistant shows them as unknown.
+
+### What is gone, and what is switched off
+
+- A **device** that leaves the site gets `online` `false` after three device polls
+  and two `REFRESH_DEVICES`. Its entities are removed if it went while the bridge
+  was running. If it went while the bridge was stopped they stay, unavailable,
+  until you delete the device in Home Assistant. Its other status topics stay on
+  the broker in both cases.
+- An **SSID** you delete loses its switch and its topics after three polls and two
+  `REFRESH_STATIC`, two hours with the defaults.
+- A **client** that leaves stays, as `not_home`.
+- Status topics of an option you switch off (clients, classic layer, signal
+  sensor, client block, locate LED) are cleared at the next start. Their Home
+  Assistant entities stay until you remove them, see [Discovery](#discovery).
+
+The bridge leaves two things for you to clear on the broker, with an empty
+retained message per topic: everything under a former `MQTT_TOPIC`, and the
+discovery configs after `HASS_ENABLE` was switched off.
+
+### Backup, updates and the way back
+
+Keep a copy of your `config.yaml`, or of the environment you pass; it holds the
+API key and the passwords. Everything else comes back from the console.
+
+You can update from any release and skip others. The start names an option that was
+renamed; the [changelog](changelog.md) says what else to do. Before you go back to
+an older release, make a copy of the configuration as it is, and use the one from
+before the update.
 
 ### Upgrading from 1.x
 
@@ -404,8 +459,8 @@ The newest 20 reports per kind are kept in `$UNIFI_DATA_DIR/diagreports`
 (the add-on: `/data/diagreports`), else
 `$XDG_STATE_HOME/unifi2mqtt/diagreports` or
 `~/.local/state/unifi2mqtt/diagreports`; without a writable directory
-they stay in memory. In a container, mount a volume and set
-`UNIFI_DATA_DIR`. `--once` keeps no reports.
+they stay in memory. The image keeps them in `/data`; mount a volume
+there. `--once` keeps no reports.
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |
@@ -424,6 +479,7 @@ they stay in memory. In a container, mount a volume and set
 | `command-target-unknown` | you | a command names a device, port, client or SSID the bridge has not published since its start (unblocking a client in `CLIENTS.INCLUDE_MACS` is allowed without that) |
 | `command-refused` | console | the console refused a command (its answer is in the report) |
 | `command-queue-full` | you | too many commands at once |
+| `command-expired` | your network | a command waited more than two minutes for the console and was dropped |
 | `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |
 
 ## Security notes

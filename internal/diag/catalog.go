@@ -61,6 +61,9 @@ const (
 	CodeCommandRefused diagreport.Code = "command-refused"
 	// CodeCommandQueueFull: more commands arrived than the queue holds.
 	CodeCommandQueueFull diagreport.Code = "command-queue-full"
+	// CodeCommandExpired: a command waited more than two minutes behind
+	// others and was dropped.
+	CodeCommandExpired diagreport.Code = "command-expired"
 )
 
 // The guided step ids of this bridge's codes.
@@ -80,6 +83,7 @@ const (
 	GuideWaitPoll       = "wait-next-poll"
 	GuideCheckCommand   = "check-command-target"
 	GuideSlowAutomation = "slow-automation"
+	GuideSendAgain      = "send-command-again"
 )
 
 var (
@@ -99,6 +103,7 @@ var (
 	waitPoll   = diagreport.Guide{ID: GuideWaitPoll, Text: "Wait for the next poll after adopting or connecting the target, then send the command again."}
 	cmdTarget  = diagreport.Guide{ID: GuideCheckCommand, Text: "Check that the console allows this action for the target (a port without PoE cannot be power-cycled, a client that is no guest cannot be authorized)."}
 	slowDown   = diagreport.Guide{ID: GuideSlowAutomation, Text: "Check automations that send many commands at once; the bridge runs them one at a time."}
+	sendAgain  = diagreport.Guide{ID: GuideSendAgain, Text: "Send the command again once the console answers; the reports before this one say why it did not."}
 )
 
 // Catalog returns this bridge's codes; they extend the common catalog.
@@ -122,6 +127,7 @@ func Catalog() diagreport.Catalog {
 		{Code: CodeCommandTargetUnknown, Responsibility: diagreport.ResponsibilityUser, Summary: "The command names a device, port, client or SSID this bridge does not publish.", Steps: []diagreport.Guide{waitPoll}},
 		{Code: CodeCommandRefused, Responsibility: diagreport.ResponsibilityDevice, Summary: "The console refused the command.", Steps: []diagreport.Guide{cmdTarget, issue}},
 		{Code: CodeCommandQueueFull, Responsibility: diagreport.ResponsibilityUser, Summary: "More commands arrived than the bridge can queue; some were dropped.", Steps: []diagreport.Guide{slowDown}},
+		{Code: CodeCommandExpired, Responsibility: diagreport.ResponsibilityEnvironment, Summary: "A command waited too long for the console and was dropped.", Steps: []diagreport.Guide{sendAgain}},
 	} {
 		c[e.Code] = e
 	}

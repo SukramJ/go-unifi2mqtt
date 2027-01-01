@@ -329,6 +329,9 @@ type Network struct {
 	// Subnets is empty for UNMANAGED networks, which carry no IP
 	// configuration the console knows about.
 	Subnets []netip.Prefix
+	// DetailsMissing reports that the detail response, which carries the
+	// subnets, could not be read.
+	DetailsMissing bool
 }
 
 // WLAN is one entry of the site's SSID catalogue.

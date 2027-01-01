@@ -6,6 +6,8 @@ package coordinator
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/SukramJ/go-unifi2mqtt/internal/model"
 	"github.com/SukramJ/go-unifi2mqtt/internal/unifi"
@@ -35,7 +37,14 @@ const (
 // refreshHealth polls the site health aggregate and publishes it.
 func (c *Coordinator) refreshHealth(ctx context.Context) error {
 	health, err := c.src.Health(ctx, c.site.ID)
+	now := time.Now()
+	if err == nil || c.healthRead.IsZero() {
+		c.healthRead = now
+	}
 	if err != nil {
+		if ctx.Err() == nil && now.Sub(c.healthRead) >= healthKept && !c.healthCleared {
+			c.clearHealth(ctx)
+		}
 		// Without the classic layer this endpoint simply does not
 		// exist. That is a configuration choice, not a failure, so the
 		// loop reports nothing and stops rather than warning forever.
@@ -44,6 +53,7 @@ func (c *Coordinator) refreshHealth(ctx context.Context) error {
 		}
 		return err
 	}
+	c.healthCleared = false
 	// Announce the entities only now: the classic layer answered, so
 	// the topics they point at will actually receive values.
 	if err := c.publishHealthDiscovery(ctx); err != nil {
@@ -54,6 +64,37 @@ func (c *Coordinator) refreshHealth(ctx context.Context) error {
 		c.store.SetHealth(health)
 	}
 	return c.publishHealth(ctx, &health)
+}
+
+// healthKept is how long the site health stays published without a new
+// reading. The device poll keeps `<name>/connected` at 2 meanwhile, so its
+// entities would show the last values as live.
+const healthKept = 10 * time.Minute
+
+// clearHealth takes the site-health values back, those of an earlier run
+// too: Home Assistant then shows the entities as unknown. They stay, and a
+// reading brings the values back.
+func (c *Coordinator) clearHealth(ctx context.Context) {
+	for _, key := range healthKeys {
+		if err := c.pub.publish(ctx, c.topics.health(key), nil); err != nil {
+			c.log.Log(ctx, c.publishLevel(), "coordinator.health_clear_failed", slog.String("err", err.Error()))
+			return // the next poll tries again
+		}
+	}
+	c.healthCleared = true
+	c.log.Warn("coordinator.health_cleared",
+		slog.Duration("without_reading", healthKept),
+		slog.String("hint", "the classic layer does not answer; see its log lines and report"))
+	c.forgetHealth()
+	if c.store != nil {
+		c.store.ClearHealth()
+	}
+}
+
+// healthKeys are all items of the site health.
+var healthKeys = []string{
+	keyWANState, keyWANIP, keyWANLatency, keyWANRx, keyWANTx, keyLANState, keyWLANState, keyVPNState,
+	keyClientsTotal, keyClientsGuest, keyAttributes,
 }
 
 func (c *Coordinator) publishHealth(ctx context.Context, h *model.Health) error {

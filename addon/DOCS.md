@@ -209,8 +209,8 @@ error rather than a silently dead entity. `controls_guest_authorize` and
 `controls_client_block` act on published clients: they have no effect
 while `clients_enable` is off.
 
-A client has to be published since the add-on started before it can be
-blocked. Unblocking also works without that for a client in
+A client has to be published since the add-on started, or have been at home when
+it last stopped, before it can be blocked. Unblocking also works without that for a client in
 `clients_include_macs` that is not in `clients_exclude_macs`. Its switch, if
 Home Assistant still has one from before the restart, keeps its last value until
 the console lists the client again; send the off command even if it already
@@ -288,6 +288,14 @@ address it carries, or turn `unifi_verify_tls` off **and** leave
 `unifi_ca_file` empty to connect without verification. See
 [TLS to the console](#tls-to-the-console).
 
+**The panel opens, but shows no devices** — the add-on shows its page before
+it has reached the console and the broker, and the page names the one that is
+missing. It goes on by itself once both answer.
+
+**Site health turns unknown** — the classic login has not answered for ten
+minutes. The log and the report of the classic layer say why; the values come back
+with the next answer.
+
 **No entities appear** — check that `hass_enable` is on, the MQTT
 integration is configured, and the log shows a successful broker
 connect. The entities' configs are retained on the broker, so they are
@@ -328,6 +336,18 @@ seen from the other side.
 
 Configs this run published itself and then gave up are still cleared
 automatically, once the poll they belong to has reported.
+
+**A device or client shows the wrong state after an outage** — a client that left
+meanwhile becomes `not_home` after `clients_away_timeout`, counted from the
+restart of the add-on or the return of the console. A device that left the site
+becomes unavailable after about three minutes.
+
+## Backup and updates
+
+A Home Assistant backup that includes the add-on holds its options, with the API key
+and the passwords, and the diagnostic reports. Everything else comes back from the
+console. You can update from any release and skip others. Make a backup before an
+update: it is the way back.
 
 **Entity ids came out in German** — entities created before version
 1.0.1 could pick up their id from the translated name. Home Assistant

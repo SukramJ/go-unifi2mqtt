@@ -61,14 +61,23 @@ type publisher struct {
 	log   *slog.Logger
 
 	// configMu serialises everything written to the config topics, so
-	// that [publisher.resendConfigs] cannot bring an entity back which a
+	// that [publisher.settleConfigs] cannot bring an entity back which a
 	// poll loop is removing at that moment. Taken before mu.
 	configMu sync.Mutex
 
 	mu sync.Mutex
-	// lastConfig holds the discovery config payload last sent per topic.
+	// owed, when set, hears that the broker did not take a config or a
+	// removal. It must not block.
+	owed func()
+	// retracting is the config topics to be cleared which the broker has not
+	// confirmed yet.
+	retracting map[string]bool
+	// lastConfig holds the discovery config payload last announced per topic.
 	// The state plane's equivalent lives inside [hapub.StatePublisher].
 	lastConfig map[string]entry
+	// connection counts the connections, so that a send that ends after a
+	// reconnect does not count for the new one.
+	connection int
 	// emptied is the state topics whose last publish carried no value.
 	//
 	// An empty retained payload is a retraction, so it goes out through
@@ -82,8 +91,8 @@ type publisher struct {
 	// configs is the set of discovery config topics currently announced.
 	//
 	// Separate from last because the two answer different questions.
-	// last is "what did we send", and a reconnect wipes it so everything
-	// is resent; configs is "which entities do we currently claim", which
+	// lastConfig is "what did we send", and a reconnect opens its gate so
+	// everything is resent; configs is "which entities do we currently claim", which
 	// a reconnect does not change. The orphan reconcile compares the
 	// broker's retained configs against this set, so clearing it on
 	// reconnect would make every entity look orphaned.
@@ -112,6 +121,8 @@ type publisher struct {
 // entry is one topic's last publication.
 type entry struct {
 	payload []byte
+	// sent is that the broker accepted it, on this connection.
+	sent bool
 }
 
 // statePlaneTransport is the publish-only [hapub.Transport] the state
@@ -148,6 +159,7 @@ func newPublisher(
 	p := &publisher{
 		out:        out,
 		log:        log,
+		retracting: make(map[string]bool),
 		lastConfig: make(map[string]entry),
 		emptied:    make(map[string]bool),
 		configs:    make(map[string]bool),
@@ -191,16 +203,13 @@ func (p *publisher) publish(ctx context.Context, topic string, value any) error 
 		return nil
 	}
 
-	written, err := p.state.PublishStatus(ctx, topic, hapub.Observation{Value: value})
-	if err != nil {
-		return err
-	}
-	if written {
-		p.mu.Lock()
-		delete(p.emptied, topic)
-		p.mu.Unlock()
-	}
-	return nil
+	// Before the publish and whatever its outcome: the state plane replays a
+	// value the broker did not take, so the item may not count as empty.
+	p.mu.Lock()
+	delete(p.emptied, topic)
+	p.mu.Unlock()
+	_, err := p.state.PublishStatus(ctx, topic, hapub.Observation{Value: value})
+	return err
 }
 
 // pulse writes one non-retained status item — an event, which has no
@@ -223,46 +232,126 @@ func (p *publisher) pulse(ctx context.Context, topic string, value any) error {
 // republished on every poll would be pure noise — but a nil payload
 // always goes out, because "already deleted" is not something worth
 // optimising and skipping it would leave a stale entity behind.
+//
+// What the broker does not take stays owed, a removal as well:
+// [publisher.settleConfigs] sends it again.
 func (p *publisher) publishConfig(ctx context.Context, topic string, payload []byte) error {
 	if p.out == nil {
 		return ErrNoPublisher
 	}
+	p.mu.Lock()
+	if payload == nil {
+		p.unwantLocked(topic)
+	} else {
+		p.wantLocked(topic, payload)
+	}
+	p.mu.Unlock()
+	_, err := p.sendConfig(ctx, topic)
+	return err
+}
+
+// announce publishes the configs of one object. All of them are noted
+// before the first one is sent, so a broker that goes away in between is
+// owed the rest.
+func (p *publisher) announce(ctx context.Context, entries []hass.Entry) error {
+	if p.out == nil {
+		return ErrNoPublisher
+	}
+	p.mu.Lock()
+	for _, e := range entries {
+		p.wantLocked(e.ConfigTopic, e.Payload)
+	}
+	p.mu.Unlock()
+	for _, e := range entries {
+		if _, err := p.sendConfig(ctx, e.ConfigTopic); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// withdraw removes entities; all of them are noted before the first one is
+// sent, as in [publisher.announce].
+func (p *publisher) withdraw(ctx context.Context, topics []string) error {
+	if p.out == nil {
+		return ErrNoPublisher
+	}
+	p.mu.Lock()
+	for _, topic := range topics {
+		p.unwantLocked(topic)
+	}
+	p.mu.Unlock()
+	for _, topic := range topics {
+		if _, err := p.sendConfig(ctx, topic); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// wantLocked notes that the broker should hold payload on topic.
+//
+// Noted before the send and whatever its outcome: the entity is claimed as
+// soon as it is announced. Recording only the sends that go out would drop a
+// topic from the set the moment its payload stopped changing — and the
+// reconcile would then read it back off the broker as an orphan and delete a
+// live entity.
+func (p *publisher) wantLocked(topic string, payload []byte) {
+	delete(p.retracting, topic)
+	p.configs[topic] = true
+	if last, known := p.lastConfig[topic]; !known || !bytes.Equal(last.payload, payload) {
+		p.lastConfig[topic] = entry{payload: payload}
+	}
+}
+
+// unwantLocked notes that the broker should hold nothing on topic.
+func (p *publisher) unwantLocked(topic string) {
+	delete(p.configs, topic)
+	delete(p.lastConfig, topic)
+	p.retracting[topic] = true
+}
+
+// sendConfig brings one config topic to what this process wants there, and
+// reports whether it had to send a config.
+func (p *publisher) sendConfig(ctx context.Context, topic string) (bool, error) {
 	p.configMu.Lock()
 	defer p.configMu.Unlock()
 
-	if payload != nil {
-		p.mu.Lock()
-		// Recorded before the skip check, not after: change detection
-		// suppresses the send, but the entity is still claimed. Recording
-		// only on the sends that go out would drop a topic from the set
-		// the moment its payload stopped changing — and the reconcile
-		// would then read it back off the broker as an orphan and delete
-		// a live entity.
-		p.configs[topic] = true
-		prev, known := p.lastConfig[topic]
-		skip := known && bytes.Equal(prev.payload, payload)
-		p.mu.Unlock()
-		if skip {
-			return nil
-		}
+	p.mu.Lock()
+	retract := p.retracting[topic]
+	last, known := p.lastConfig[topic]
+	connection := p.connection
+	p.mu.Unlock()
+	var payload []byte
+	switch {
+	case retract:
+	case !known || last.sent:
+		return false, nil
+	default:
+		payload = last.payload
 	}
 
 	if err := p.out.Publish(ctx, topic, payload, mqtt.QoS1, true); err != nil {
-		return err
-	}
-	if payload == nil {
-		p.mu.Lock()
-		delete(p.configs, topic)
-		p.mu.Unlock()
-		return nil
+		if p.owed != nil {
+			p.owed()
+		}
+		return false, err
 	}
 
 	p.mu.Lock()
-	p.lastConfig[topic] = entry{payload: payload}
+	defer p.mu.Unlock()
+	if retract {
+		// Announced again meanwhile: then it is not in the set any more, and
+		// its config waits for configMu.
+		delete(p.retracting, topic)
+		return false, nil
+	}
+	if now, ok := p.lastConfig[topic]; ok && bytes.Equal(now.payload, payload) {
+		p.lastConfig[topic] = entry{payload: payload, sent: p.connection == connection}
+	}
 	// Recorded only now: what the broker accepted, never what was merely
 	// attempted. configs answers "is this a live
-	// entity of ours" and is recorded before the send, because change
-	// detection suppresses the send while the entity stays claimed;
+	// entity of ours" and is recorded before the send;
 	// published answers "did this process ever put that topic on the
 	// broker", which is the sweep's sole entitlement to retract it, so a
 	// publish that returned an error must not create one. A skipped
@@ -275,43 +364,48 @@ func (p *publisher) publishConfig(ctx context.Context, topic string, payload []b
 	// repository's own exception, see [publisher.retractConfigs]:
 	// go-hamqtt keeps every claim.
 	p.published[topic] = true
-	p.mu.Unlock()
-	return nil
+	return true, nil
 }
 
-// resendConfigs publishes every currently announced discovery config
-// again, unchanged, and reports how many went out. A config that was
-// announced and never accepted by the broker is not among them: whoever
-// announces it tries again itself.
-func (p *publisher) resendConfigs(ctx context.Context) (int, error) {
+// settleConfigs sends every config and every removal the broker has not
+// accepted yet, and reports how many configs went out. One that is refused
+// does not stop the others, a connection that is gone does.
+func (p *publisher) settleConfigs(ctx context.Context) (int, error) {
 	if p.out == nil {
 		return 0, ErrNoPublisher
 	}
+	p.mu.Lock()
+	topics := slices.Sorted(maps.Keys(p.retracting))
+	var unsent []string
+	for topic, e := range p.lastConfig {
+		if !e.sent {
+			unsent = append(unsent, topic)
+		}
+	}
+	p.mu.Unlock()
+	slices.Sort(unsent)
+
 	sent := 0
-	for _, topic := range slices.Sorted(maps.Keys(p.announcedConfigs())) {
-		ok, err := p.resendConfig(ctx, topic)
+	var failed error
+	for _, topic := range append(topics, unsent...) {
+		ok, err := p.sendConfig(ctx, topic)
 		if err != nil {
-			return sent, err
+			failed = err
+			if ctx.Err() != nil || linkDown(err) {
+				return sent, err
+			}
+			continue
 		}
 		if ok {
 			sent++
 		}
 	}
-	return sent, nil
+	return sent, failed
 }
 
-func (p *publisher) resendConfig(ctx context.Context, topic string) (bool, error) {
-	p.configMu.Lock()
-	defer p.configMu.Unlock()
-
-	p.mu.Lock()
-	last, sent := p.lastConfig[topic]
-	announced := p.configs[topic]
-	p.mu.Unlock()
-	if !sent || !announced {
-		return false, nil
-	}
-	return true, p.out.Publish(ctx, topic, last.payload, mqtt.QoS1, true)
+// linkDown reports an error that the next publish would meet as well.
+func linkDown(err error) bool {
+	return errors.Is(err, mqtt.ErrNotConnected) || errors.Is(err, mqtt.ErrConnectionLost) || errors.Is(err, mqtt.ErrCircuitOpen)
 }
 
 // announcedConfigs is the set of discovery config topics currently
@@ -412,23 +506,33 @@ func (p *publisher) retract(ctx context.Context, prefix string) error {
 // the broker has acknowledged these, and the claims of clients that change
 // their address would add up.
 func (p *publisher) retractConfigs(ctx context.Context, topics []string) error {
+	if err := p.withdraw(ctx, topics); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for _, topic := range topics {
-		if err := p.publishConfig(ctx, topic, nil); err != nil {
-			return err
-		}
-		p.mu.Lock()
-		delete(p.lastConfig, topic)
 		delete(p.published, topic)
-		p.mu.Unlock()
 	}
 	return nil
 }
 
-// clear drops the remembered discovery payloads, so the next announce
-// re-sends every config. Called after a broker reconnect, because a
-// broker that lost its retained store (or a different broker entirely)
-// would otherwise never receive the configs change detection is
-// suppressing.
+// disown takes back that topic was announced or removed: somebody else
+// tries again.
+func (p *publisher) disown(topic string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.configs, topic)
+	delete(p.lastConfig, topic)
+	delete(p.retracting, topic)
+}
+
+// clear makes every announced config count as not sent, so that
+// [publisher.settleConfigs] sends them all. Called after a broker reconnect,
+// because a broker that lost its retained store (or a different broker
+// entirely) would otherwise never receive the configs change detection is
+// suppressing. The payloads stay: nobody else knows those of a client that
+// is away.
 //
 // The state plane is not touched here: [publisher.republish] replays
 // it whole on the same reconnect, and keeping its memory is what keeps
@@ -437,7 +541,11 @@ func (p *publisher) retractConfigs(ctx context.Context, topics []string) error {
 func (p *publisher) clear() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	clear(p.lastConfig)
+	p.connection++
+	for topic, e := range p.lastConfig {
+		e.sent = false
+		p.lastConfig[topic] = e
+	}
 }
 
 // republish re-sends every remembered status item unchanged, original
