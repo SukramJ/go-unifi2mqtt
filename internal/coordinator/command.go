@@ -76,7 +76,14 @@ type command struct {
 	// a failed command is logged with (spec §3.3).
 	topic   string
 	payload string
+	// at is when the request arrived.
+	at time.Time
 }
+
+// commandKeeps is how long a request waits for its turn. One that waited
+// longer, behind a console that did not answer, is dropped: nobody expects
+// the restart of a switch minutes after the button was pressed.
+const commandKeeps = 2 * time.Minute
 
 type commandKind int
 
@@ -182,24 +189,44 @@ func commandFilters(b topicBuilder) []string {
 // It is built whenever an inbound client exists, because the
 // maintenance commands ride it too ([hapub.Instance.Register]); the six
 // command routes are registered only with CONTROLS.ENABLE on.
+//
+// After an error it may be called again. The router stays the same then, so
+// its routes are registered once; Start subscribes all of them again.
 func (c *Coordinator) subscribeCommands(ctx context.Context) error {
 	if c.sub == nil {
 		return nil
 	}
+	if c.router == nil || c.routed {
+		router, err := c.buildRouter(ctx)
+		if err != nil {
+			return err
+		}
+		c.router, c.routed = router, false
+	}
+	if len(c.router.Filters()) > 0 {
+		if err := c.router.Start(ctx); err != nil {
+			return err
+		}
+		c.log.Info("coordinator.commands_subscribed",
+			slog.Int("filters", len(c.router.Filters())),
+			slog.Bool("attributed", c.router.Attributed()))
+	}
+	c.routed = true
+	return nil
+}
 
+// buildRouter registers every inbound route, without subscribing one.
+func (c *Coordinator) buildRouter(ctx context.Context) (*hapub.CommandRouter, error) {
 	router := newCommandRouter(ctx, c.planeTransport(), c.log)
 	if c.cfg.Controls.Enable {
 		for _, f := range c.commandFilters() {
 			if err := router.HandleSet(f, c.onRoutedCommand); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
 	if err := c.instance.Register(router); err != nil {
-		return err
-	}
-	if len(router.Filters()) == 0 {
-		return nil
+		return nil, err
 	}
 	// Checked here rather than trusted: the state plane refuses a
 	// colliding publish one message at a time, while this refuses the
@@ -209,16 +236,36 @@ func (c *Coordinator) subscribeCommands(ctx context.Context) error {
 	// TestNothingThisDaemonPublishesIsAlsoSubscribed is the one that
 	// runs over the whole rendered surface.
 	if err := router.CheckDisjoint(c.knownStateTopics()...); err != nil {
-		return err
+		return nil, err
 	}
-	if err := router.Start(ctx); err != nil {
-		return err
+	return router, nil
+}
+
+// commandDrain bounds the end of the command router: its handler only queues.
+const commandDrain = time.Second
+
+// stopCommands ends the inbound commands, before the daemon says that it is
+// gone.
+func (c *Coordinator) stopCommands() {
+	if c.router == nil {
+		return
 	}
-	c.router = router
-	c.log.Info("coordinator.commands_subscribed",
-		slog.Int("filters", len(router.Filters())),
-		slog.Bool("attributed", router.Attributed()))
-	return nil
+	ctx, cancel := context.WithTimeout(context.Background(), commandDrain)
+	defer cancel()
+	if err := c.router.Stop(ctx); err != nil {
+		c.log.Debug("coordinator.command_stop", slog.String("err", err.Error()))
+	}
+	for {
+		select {
+		case cmd := <-c.commands:
+			c.log.Warn("coordinator.command_dropped",
+				slog.String("topic", cmd.topic),
+				slog.String("payload", cmd.payload),
+				slog.String("reason", "the bridge stops"))
+		default:
+			return
+		}
+	}
 }
 
 // knownStateTopics is every topic this daemon has published a state to,
@@ -251,7 +298,7 @@ func (c *Coordinator) onCommand(topic, payload string, retained bool, v hapub.Se
 	if !ok {
 		return
 	}
-	cmd.topic, cmd.payload = topic, payload
+	cmd.topic, cmd.payload, cmd.at = topic, payload, time.Now()
 
 	select {
 	case c.commands <- cmd:
@@ -402,6 +449,15 @@ func (c *Coordinator) commandLoop(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case cmd := <-c.commands:
+			if waited := time.Since(cmd.at); waited > commandKeeps {
+				c.log.Warn(diag.EventCommandExpired,
+					slog.String("subject", cmd.subject()),
+					slog.String("topic", cmd.topic),
+					slog.String("payload", cmd.payload),
+					slog.Duration("waited", waited))
+				c.reportRefusal(cmd.topic, cmd.payload, diag.EventCommandExpired, "waited too long for the console")
+				continue
+			}
 			c.execute(ctx, cmd)
 		}
 	}
@@ -444,7 +500,7 @@ func (c *Coordinator) execute(ctx context.Context, cmd command) {
 			slog.String("topic", cmd.topic),
 			slog.String("payload", cmd.payload),
 			slog.String("err", err.Error()))
-		c.reportCommand(cmd, err)
+		c.reportCommand(cmd, err) //nolint:contextcheck // runs on under Run's context, as its doc says
 		// No state is published here on purpose. The follow-up poll
 		// below re-reads the console, so a Home Assistant switch that
 		// optimistically flipped snaps back to the truth.
@@ -534,8 +590,9 @@ func hasPoEPort(d *model.Device, idx int) bool {
 	return slices.ContainsFunc(d.Ports, func(p model.Port) bool { return p.Idx == idx && p.PoE != nil })
 }
 
-// publishesClient reports whether this run has published the client: it
-// passed the filters at least once. One that is away still counts, a
+// publishesClient reports whether this run has published the client, which
+// then passed the filters at least once, or has taken it over as home from the
+// run before. One that is away still counts, a
 // blocked client is.
 func (c *Coordinator) publishesClient(key string) bool {
 	c.mu.RLock()

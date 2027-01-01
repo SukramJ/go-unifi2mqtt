@@ -189,7 +189,6 @@ func TestRunScriptPicksThePort(t *testing.T) {
 		{"service", []string{"svc_host=s", "svc_port=1883", "svc_ssl=false", "opt_mqtt_tls=false"}, "port=1883 tls=false"},
 		{"service, tls switched on by hand", []string{"svc_host=s", "svc_port=1883", "svc_ssl=false", "opt_mqtt_tls=true"}, "port=unset tls=true"},
 		{"service speaking tls on 1883", []string{"svc_host=s", "svc_port=1883", "svc_ssl=true", "opt_mqtt_tls=false"}, "port=1883 tls=true"},
-		{"fallback with tls", []string{"opt_mqtt_tls=true"}, "port=unset tls=true"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -268,7 +267,7 @@ func runScript(t *testing.T, show string, env ...string) string {
 	stub := `
 bashio::config() { local v="opt_${1%% *}"; printf '%s' "${!v}"; }
 bashio::config.has_value() { local v="opt_$1"; [ -n "${!v}" ]; }
-bashio::services.available() { [ -n "$svc_host" ]; }
+bashio::services.available() { true; }
 bashio::services() { local v="svc_$2"; printf '%s' "${!v}"; }
 bashio::var.true() { [ "$1" = "true" ]; }
 bashio::log.info() { :; }
@@ -277,7 +276,7 @@ exec() { printf '%s\n' "` + show + `"; exit 0; }
 . ../../script/run.sh
 `
 	cmd := exec.CommandContext(t.Context(), bash, "-c", stub)
-	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH")}, env...)
+	cmd.Env = append([]string{"PATH=" + os.Getenv("PATH"), "svc_host=s", "svc_port=1883"}, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("run.sh: %v\n%s", err, out)

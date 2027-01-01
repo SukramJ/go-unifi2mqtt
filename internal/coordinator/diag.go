@@ -4,6 +4,7 @@
 package coordinator
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strconv"
@@ -153,6 +154,13 @@ func (c *Coordinator) noteHealth(h model.Health) {
 	c.fireWatchers()
 }
 
+// forgetHealth drops the site health, which is no longer current.
+func (c *Coordinator) forgetHealth() {
+	c.diag.mu.Lock()
+	c.diag.health = nil
+	c.diag.mu.Unlock()
+}
+
 // noteClients counts a client poll: all clients the console reported,
 // with their resolved network, and how many the filters kept.
 func (c *Coordinator) noteClients(all []model.Client, published int) {
@@ -244,7 +252,8 @@ func deviceKeys(devices []model.Device) map[model.MAC]string {
 
 // reportCommand records a failed command: the request, the typed cause,
 // the target's state after the nudged poll, and the log in between. One
-// report per target at a time.
+// report per target at a time. It waits for the poll under Run's context and
+// ends with it.
 func (c *Coordinator) reportCommand(cmd command, err error) {
 	if c.diag.reports == nil || err == nil {
 		return
@@ -272,8 +281,17 @@ func (c *Coordinator) reportCommand(cmd command, err error) {
 		diagreport.Attr{Key: "command", Value: cmd.kind.String()},
 	)
 	st.End(err)
-	go func() {
-		time.Sleep(commandFollow)
+	run, ok := c.runCtx.Load().(context.Context)
+	if !ok {
+		run = context.Background()
+	}
+	c.reporting.Go(func() {
+		timer := time.NewTimer(commandFollow)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-run.Done(): // the bridge stops: the report as it is
+		}
 		if s, ok := c.readback(cmd); ok {
 			rec.Section(s)
 		}
@@ -281,7 +299,27 @@ func (c *Coordinator) reportCommand(cmd command, err error) {
 		c.diag.mu.Lock()
 		delete(c.diag.commandOpen, target)
 		c.diag.mu.Unlock()
+	})
+}
+
+// reportsLast is how long the end of the bridge waits for open reports.
+const reportsLast = 2 * time.Second
+
+// finishReports waits for the reports that end with the bridge.
+func (c *Coordinator) finishReports() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.reporting.Wait()
+		if c.deviceReports != nil {
+			c.deviceReports.Wait()
+		}
 	}()
+	select {
+	case <-done:
+	case <-time.After(reportsLast):
+		c.log.Warn("coordinator.reports_cut_off")
+	}
 }
 
 // reportRefusal records a command the bridge refused before running it:

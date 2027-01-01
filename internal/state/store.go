@@ -166,6 +166,13 @@ func (s *Store) SetHealth(h model.Health) {
 	s.health = &h
 }
 
+// ClearHealth drops a site health nobody has confirmed for a while.
+func (s *Store) ClearHealth() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.health = nil
+}
+
 // SetMQTTConnected records the broker link state.
 func (s *Store) SetMQTTConnected(connected bool) {
 	s.mu.Lock()
@@ -193,6 +200,13 @@ func (s *Store) PollFailed(loop string, err error, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastError[loop] = LoopError{Err: err.Error(), At: at, Loop: loop}
+}
+
+// ClearError drops the failure of something that is not polled again.
+func (s *Store) ClearError(loop string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.lastError, loop)
 }
 
 // Snapshot is an immutable view for rendering.

@@ -85,6 +85,8 @@ func New(app *config.Config, store *state.Store, logger *slog.Logger, diag Diagn
 		Translations: tr,
 		Reports:      diag.Reports,
 		Onboarding:   diag.Onboarding,
+		// A taken port costs the page, not the bridge.
+		RetryBind: true,
 		// /api/health stays a liveness probe: a restart would not fix an
 		// unreachable console, so failing it would only produce a crash
 		// loop.

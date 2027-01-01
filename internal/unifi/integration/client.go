@@ -111,7 +111,7 @@ func (c *Client) Probe(ctx context.Context) (model.ControllerInfo, error) {
 
 	for _, prefix := range pathPrefixes {
 		var info applicationInfo
-		err := c.do(ctx, http.MethodGet, prefix+"/v1/info", nil, nil, &info)
+		err := c.get(ctx, prefix+"/v1/info", nil, &info)
 		if err == nil {
 			c.prefix = prefix
 			c.log.Debug("integration.probe_ok",
@@ -131,7 +131,7 @@ func (c *Client) Probe(ctx context.Context) (model.ControllerInfo, error) {
 // Info returns the console's application version.
 func (c *Client) Info(ctx context.Context) (model.ControllerInfo, error) {
 	var info applicationInfo
-	if err := c.do(ctx, http.MethodGet, c.path("/v1/info"), nil, nil, &info); err != nil {
+	if err := c.get(ctx, c.path("/v1/info"), nil, &info); err != nil {
 		return model.ControllerInfo{}, err
 	}
 	return model.ControllerInfo{ApplicationVersion: info.ApplicationVersion}, nil
@@ -161,6 +161,9 @@ func (c *Client) ResolveSite(ctx context.Context, name string) (model.Site, erro
 	sites, err := c.Sites(ctx)
 	if err != nil {
 		return model.Site{}, err
+	}
+	if len(sites) == 0 {
+		return model.Site{}, fmt.Errorf("integration: %w", unifi.ErrNoSites)
 	}
 	for _, s := range sites {
 		if s.ID == name || s.Internal == name || s.Name == name {
@@ -248,7 +251,7 @@ func (c *Client) DevicesWithDetails(ctx context.Context, siteID string) ([]model
 // Device fetches one device including its ports, radios and uplink.
 func (c *Client) Device(ctx context.Context, siteID, deviceID string) (model.Device, error) {
 	var d deviceDetails
-	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+url.PathEscape(siteID)+"/devices/"+url.PathEscape(deviceID)), nil, nil, &d); err != nil {
+	if err := c.get(ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/devices/"+url.PathEscape(deviceID)), nil, &d); err != nil {
 		return model.Device{}, err
 	}
 	return toDeviceDetails(&d, c.log), nil
@@ -262,7 +265,7 @@ func (c *Client) Device(ctx context.Context, siteID, deviceID string) (model.Dev
 func (c *Client) DeviceStats(ctx context.Context, siteID, deviceID string) (model.DeviceStats, error) {
 	var s deviceStatistics
 	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) + "/statistics/latest")
-	if err := c.do(ctx, http.MethodGet, path, nil, nil, &s); err != nil {
+	if err := c.get(ctx, path, nil, &s); err != nil {
 		return model.DeviceStats{}, err
 	}
 	return toDeviceStats(&s, deviceID, c.log), nil
@@ -313,6 +316,7 @@ func (c *Client) Networks(ctx context.Context, siteID string) ([]model.Network, 
 				c.log.Warn("integration.network_detail_failed",
 					slog.String("network", raw[i].Name),
 					slog.String("err", err.Error()))
+				out[i].DetailsMissing = true
 				return nil
 			}
 			out[i] = d
@@ -328,7 +332,7 @@ func (c *Client) Networks(ctx context.Context, siteID string) ([]model.Network, 
 // network fetches one network including its IPv4 configuration.
 func (c *Client) network(ctx context.Context, siteID, networkID string) (model.Network, error) {
 	var n networkDetails
-	if err := c.do(ctx, http.MethodGet, c.path("/v1/sites/"+url.PathEscape(siteID)+"/networks/"+url.PathEscape(networkID)), nil, nil, &n); err != nil {
+	if err := c.get(ctx, c.path("/v1/sites/"+url.PathEscape(siteID)+"/networks/"+url.PathEscape(networkID)), nil, &n); err != nil {
 		return model.Network{}, err
 	}
 	return toNetwork(&n, c.log), nil
@@ -352,14 +356,14 @@ func (c *Client) WLANs(ctx context.Context, siteID string) ([]model.WLAN, error)
 // RestartDevice reboots an adopted device.
 func (c *Client) RestartDevice(ctx context.Context, siteID, deviceID string) error {
 	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) + "/actions")
-	return c.do(ctx, http.MethodPost, path, nil, deviceActionRequest{Action: "RESTART"}, nil)
+	return c.act(ctx, path, deviceActionRequest{Action: "RESTART"})
 }
 
 // PowerCyclePort cuts and restores power on a PoE port.
 func (c *Client) PowerCyclePort(ctx context.Context, siteID, deviceID string, portIdx int) error {
 	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/devices/" + url.PathEscape(deviceID) +
 		"/interfaces/ports/" + strconv.Itoa(portIdx) + "/actions")
-	return c.do(ctx, http.MethodPost, path, nil, portActionRequest{Action: "POWER_CYCLE"}, nil)
+	return c.act(ctx, path, portActionRequest{Action: "POWER_CYCLE"})
 }
 
 // AuthorizeGuest grants a guest client network access. A minutes value
@@ -370,21 +374,32 @@ func (c *Client) AuthorizeGuest(ctx context.Context, siteID, clientID string, mi
 		body.TimeLimitMinutes = &minutes
 	}
 	path := c.path("/v1/sites/" + url.PathEscape(siteID) + "/clients/" + url.PathEscape(clientID) + "/actions")
-	return c.do(ctx, http.MethodPost, path, nil, body, nil)
+	return c.act(ctx, path, body)
 }
 
 // --- plumbing ---
 
 func (c *Client) path(suffix string) string { return c.prefix + suffix }
 
-func (c *Client) do(ctx context.Context, method, path string, q url.Values, body, out any) error {
+// get reads path into out.
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
 	return c.tr.Do(ctx, unifi.Request{
-		Method: method,
+		Method: http.MethodGet,
 		Path:   path,
 		Query:  q,
-		Body:   body,
 		Header: http.Header{apiKeyHeader: []string{c.apiKey}},
 		Out:    out,
+	})
+}
+
+// act has the console carry out an action, at most once.
+func (c *Client) act(ctx context.Context, path string, body any) error {
+	return c.tr.Do(ctx, unifi.Request{
+		Method: http.MethodPost,
+		Path:   path,
+		Body:   body,
+		Header: http.Header{apiKeyHeader: []string{c.apiKey}},
+		Once:   true,
 	})
 }
 
@@ -411,7 +426,7 @@ func (c *Client) paginate[T any](ctx context.Context, path string) ([]T, error) 
 			"limit":  []string{strconv.Itoa(pageLimit)},
 		}
 		var p page[T]
-		if err := c.do(ctx, http.MethodGet, path, q, nil, &p); err != nil {
+		if err := c.get(ctx, path, q, &p); err != nil {
 			return nil, err
 		}
 

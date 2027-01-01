@@ -230,6 +230,11 @@ func (b topicBuilder) wlan(id, key string) string {
 	return b.status(b.site, "wlan", sanitiseSegment(id), key)
 }
 
+// wlanPrefix is the sub-tree of one SSID, with its closing slash.
+func (b topicBuilder) wlanPrefix(id string) string {
+	return b.status(b.site, "wlan", sanitiseSegment(id)) + "/"
+}
+
 // wlanCommand returns a WLAN command item.
 func (b topicBuilder) wlanCommand(id, key string) string {
 	return b.set(b.site, "wlan", sanitiseSegment(id), key)

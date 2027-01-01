@@ -63,7 +63,7 @@ func TestFailedStartNamesNobody(t *testing.T) {
 				t.Fatal(err)
 			}
 			capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
-			if err := run(path, false, slog.New(capture), new(slog.LevelVar), capture); err == nil {
+			if err := run(t.Context(), path, false, slog.New(capture), new(slog.LevelVar), capture); err == nil {
 				t.Fatal("run succeeded")
 			}
 			st, err := diagreport.Open(diagreport.Options{Dir: filepath.Join(dir, "diagreports")})

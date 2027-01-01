@@ -213,6 +213,9 @@ func (c *Coordinator) publishWLANs(ctx context.Context, wlans []model.WLAN) erro
 		if err != nil {
 			return err
 		}
+		c.mu.Lock()
+		c.wlanConfigs[w.ID] = entry.ConfigTopic
+		c.mu.Unlock()
 		if err := c.pub.publishConfig(ctx, entry.ConfigTopic, entry.Payload); err != nil {
 			return err
 		}

@@ -58,6 +58,10 @@ var (
 	// ErrSiteNotFound reports a SITE that names none of the console's
 	// sites.
 	ErrSiteNotFound = errors.New("site not found")
+
+	// ErrNoSites reports a console that listed no site at all, so that
+	// nothing can be said about SITE.
+	ErrNoSites = errors.New("the console lists no site")
 )
 
 // DecodeError is a 2xx response whose body did not decode. Its text is

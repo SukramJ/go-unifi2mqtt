@@ -150,6 +150,7 @@ type fakeSource struct {
 	health    model.Health
 	healthErr error
 
+	clientsErr  error
 	devicesErr  error
 	detailsErr  error
 	statsErr    error
@@ -303,6 +304,9 @@ func (s *fakeSource) Clients(context.Context, string) ([]model.Client, error) {
 	s.note("Clients")
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.clientsErr != nil {
+		return nil, s.clientsErr
+	}
 	return append([]model.Client(nil), s.clients...), nil
 }
 
