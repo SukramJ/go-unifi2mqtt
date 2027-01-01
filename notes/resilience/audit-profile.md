@@ -157,8 +157,8 @@ J delivery, L MQTT bridges. The other go-\*2mqtt bridges use the same numbers.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Upgrade, downgrade or restore, with the options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/coordinator/migrate.go`, `internal/coordinator/repoint.go`, `internal/coordinator/discovery.go`, `script/run.sh`, `addon/`, `Dockerfile` | A, B, J, L | |
-| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/unifi2mqtt/main.go`, `internal/coordinator/` | E, I, L | |
-| 3 | The console goes, refuses or comes back, at start or while running, with commands in between | `cmd/unifi2mqtt/main.go`, `internal/unifi/`, `internal/coordinator/` | E, H, I | |
-| 4 | The bridge starts, stops, crashes or cannot write | `cmd/unifi2mqtt/main.go`, `internal/coordinator/coordinator.go`, `internal/diag/`, `script/run.sh`, `addon/` | C, D, I, J | |
-| 5 | Months of running, with clients, devices and networks that come and go | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H, L | |
+| 1 | Upgrade, downgrade or restore, with the options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/coordinator/migrate.go`, `internal/coordinator/repoint.go`, `internal/coordinator/discovery.go`, `script/run.sh`, `addon/`, `Dockerfile` | A, B, J, L | 2027-01-01, c1f6651 |
+| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/unifi2mqtt/main.go`, `internal/coordinator/` | E, I, L | 2027-01-01, c1f6651 |
+| 3 | The console goes, refuses or comes back, at start or while running, with commands in between | `cmd/unifi2mqtt/main.go`, `internal/unifi/`, `internal/coordinator/` | E, H, I | 2027-01-01, c1f6651 |
+| 4 | The bridge starts, stops, crashes or cannot write | `cmd/unifi2mqtt/main.go`, `internal/coordinator/coordinator.go`, `internal/diag/`, `script/run.sh`, `addon/` | C, D, I, J | 2027-01-01, c1f6651 |
+| 5 | Months of running, with clients, devices and networks that come and go | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H, L | 2027-01-01, c1f6651 |
