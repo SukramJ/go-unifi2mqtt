@@ -81,7 +81,7 @@ EXPOSE 8080
 # Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
 # defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
-ARG BUILD_VERSION=3.8.0
+ARG BUILD_VERSION=3.9.0
 LABEL \
   io.hass.version="${BUILD_VERSION}" \
   io.hass.type="addon" \
